@@ -26,7 +26,7 @@ import org.slf4j.LoggerFactory;
  * {@code denied} outcome with the matching {@link ReasonCode} (fail closed,
  * D9).</p>
  */
-public final class AccessDecisionService {
+public class AccessDecisionService {
 
     private static final Logger logger = LoggerFactory.getLogger(AccessDecisionService.class);
 
