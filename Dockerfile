@@ -65,6 +65,11 @@ RUN mkdir -p /secrets && chown acs:acs /secrets
 USER acs
 
 ENV JAVA_LIBRARY_PATH=/opt/acs-broker/libs
+# Linker search path for the FEIG .so's transitive deps (see .envrc for the
+# same workaround on the host side): libfedm4j.so.7.3.0 declares
+# NEEDED libfedm.so.7 and has no RPATH, so the Linux dynamic linker has to
+# resolve the sibling .so files via LD_LIBRARY_PATH.
+ENV LD_LIBRARY_PATH=/opt/acs-broker/libs
 # TCP port the FEIG reader connects to (notification mode)
 EXPOSE 10005/tcp
 # Prometheus /metrics endpoint
