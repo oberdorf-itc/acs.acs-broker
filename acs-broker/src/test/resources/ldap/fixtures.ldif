@@ -15,24 +15,24 @@ dn: cn=door-main,ou=entrypoints,ou=acs,dc=example,dc=com
 objectClass: top
 objectClass: ipHost
 objectClass: device
-objectClass: oitcACSAccessPointExtension
+objectClass: oitcACSEntryPointExtension
 cn: door-main
 l: Front door
 ipHostNumber: 10.1.1.10
-oitcACSAccesPointRules: staff:noLimit
-oitcACSAccesPointRules: intern:weekdaysOnly
-oitcACSAccesPointRules: unknownRole:noLimit
-oitcACSAccesPointRules: staff:missingRule
-oitcACSAccesPointRules: malformed-pair-no-colon
+oitcACSEntryPointRules: staff:noLimit
+oitcACSEntryPointRules: intern:weekdaysOnly
+oitcACSEntryPointRules: unknownRole:noLimit
+oitcACSEntryPointRules: staff:missingRule
+oitcACSEntryPointRules: malformed-pair-no-colon
 
 dn: cn=door-back,ou=entrypoints,ou=acs,dc=example,dc=com
 objectClass: top
 objectClass: ipHost
 objectClass: device
-objectClass: oitcACSAccessPointExtension
+objectClass: oitcACSEntryPointExtension
 cn: door-back
 ipHostNumber: 10.1.1.11
-oitcACSAccesPointRules: staff:allRuleAttrs
+oitcACSEntryPointRules: staff:allRuleAttrs
 
 dn: ou=transponders,ou=acs,dc=example,dc=com
 objectClass: organizationalUnit

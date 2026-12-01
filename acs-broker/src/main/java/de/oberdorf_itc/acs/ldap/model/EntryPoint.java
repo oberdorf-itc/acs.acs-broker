@@ -4,12 +4,12 @@ import java.util.List;
 
 /**
  * Entry point object as stored in LDAP (an {@code ipHost} with the
- * {@code oitcACSAccessPointExtension} auxiliary class). Design §5.
+ * {@code oitcACSEntryPointExtension} auxiliary class). Design §5.
  *
  * @param dn            full DN of the entry
  * @param cn            {@code cn} attribute (identity label)
  * @param location      {@code l} attribute; may be {@code null}
- * @param rulePairs     multi-valued {@code oitcACSAccesPointRules} (raw
+ * @param rulePairs     multi-valued {@code oitcACSEntryPointRules} (raw
  *                      {@code <role>:<rule>} strings, evaluation order matches
  *                      attribute order)
  */

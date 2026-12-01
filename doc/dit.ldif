@@ -8,10 +8,10 @@ description: Oberdorf IT-Consulting Access Control System
 objectClass: organizationalUnit
 ou: OITC Access Control System
 
-dn: ou=Access Points,ou=OITC Access Control System,dc=oberdorf-itc,dc=de
+dn: ou=Entry Points,ou=OITC Access Control System,dc=oberdorf-itc,dc=de
 objectClass: organizationalUnit
-ou: Access Points
-description: RFID Reader Access Points. RFID Leser werden hier Zugangspunkten zugeordnet.
+ou: Entry Points
+description: RFID Reader Entry Points. RFID Leser werden hier Zugangspunkten zugeordnet.
 
 dn: ou=Transponders,ou=OITC Access Control System,dc=oberdorf-itc,dc=de
 objectClass: organizationalUnit

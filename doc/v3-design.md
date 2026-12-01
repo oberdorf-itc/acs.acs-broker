@@ -134,12 +134,20 @@ All base DNs come from configuration.
 
 Production DIT notes:
 
-- Entry points live under `ou=Access Points,ou=OITC Access Control System,…`.
-- The sample `dit.ldif` in the documentation says `ou=Entry Points`. The documentation needs fixing.
+- Entry points currently live under `ou=Access Points,ou=OITC Access Control System,…` in the production LDAP. This is the value `LDAP_BASEDN_ENTRY_POINTS` ships with in `.envrc`.
+- The target OU is `ou=Entry Points` (as used in the sample `dit.ldif` and documented in `acs.documentation/resources/openldap/dit.ldif`). A future migration will rename the production OU; until then the broker reads whatever `LDAP_BASEDN_ENTRY_POINTS` points at.
+- **Schema rename** (broker‑side done, production LDAP pending): the "AccessPoint"/"AccesPoint" naming in `oitc-acs.schema` has been retired in favour of "EntryPoint":
+
+  | Old name (still in production LDAP) | New name (broker + schemas + docs) |
+  | --- | --- |
+  | attribute `oitcACSAccesPointRules` (with the "Acces" typo) | attribute `oitcACSEntryPointRules` |
+  | objectClass `oitcACSAccessPointExtension` | objectClass `oitcACSEntryPointExtension` |
+
+  The broker code (`LdapService`), the authoritative schema (`doc/oitc-acs.schema` + `acs.documentation/resources/openldap/oitc-acs.schema`), the test schema copy, the test LDIF fixtures, and the EntryPoint record javadoc have all been flipped to the new names. The production LDAP migration (push updated schema, rename `objectClass` + attribute on every entry point entry, move the OU) is enumerated in §11 Step 6 and must happen before the broker can be deployed against production.
 
 | Object | Object classes | Lookup | Attributes used |
 |---|---|---|---|
-| Entry point | `ipHost`, `oitcACSAccessPointExtension` (+ `device`) | `ipHostNumber = <reader IP>` | `cn`, `l` (location), `oitcACSAccesPointRules` (multi, format `<role>:<rule>`; note the schema spelling "Acces") |
+| Entry point | `ipHost`, `oitcACSEntryPointExtension` (+ `device`) | `ipHostNumber = <reader IP>` | `cn`, `l` (location), `oitcACSEntryPointRules` (multi, format `<role>:<rule>`) |
 | Transponder | `oitcTransponder`, `oitcACSTransponderExtension` | `oitcTransponderID = <UID>` | `oitcACSTransponderIsActive`, `oitcACSTransponderOwnerDN`, `oitcACSTransponderRandomSecret` |
 | User | `inetOrgPerson`, `oitcACSUserExtension` | base search on owner DN | `uid` (multi!), `cn`, `displayName` (optional, unused in production), `oitcBirthday`, `oitcACSRoleName` (multi) |
 | Role | `organizationalRole`, `oitcACSRoleExtension` | `cn = <role>` | `oitcACSSendMailNotification` |
@@ -315,6 +323,31 @@ Small steps. Each step ends with green `mvn verify`.
 | 3 | Domain: `CardData` parser, `HashVerifier`, `RuleEvaluator`, `AccessDecisionService` (reason codes, warnings) | Unit tests incl. boundaries, inverted time frame, ISO week parity across year change, missing role/rule, multi-valued uid |
 | 4 | FEIG adapter (`ReaderModule` wrapper behind an interface, executor hand-off, keep-alive watchdog, connect/disconnect) | Compiles in CI; manual test against CPR50 (O1–O3) |
 | 5 | Wiring & ops: `AcsBroker` main, shutdown order, Containerfile (native libs, `java.library.path`, `--enable-native-access=ALL-UNNAMED`, non-root), README, update docs (`dit.ldif` OU, MQTT schema if O4 changes it) | End-to-end test with reader, LDAP, Mosquitto |
+| 6 | DIT and schema rename `Access Points → Entry Points`. One coordinated change across broker + `acs.documentation` + production LDAP, see migration plan below. | Broker boots against the migrated LDAP; `LdapBaseDnValidator` reports all five base DNs OK; integration tests remain green. |
+
+### Step 6 migration plan (OU + schema rename)
+
+The broker, the `acs.documentation` repo, and the production LDAP all have to agree on the new naming before any single component is flipped. The sequence that keeps every component bootable at every point in time:
+
+1. **Design + documentation (code‑only commit).**
+   Update `v3-design.md` §5 (done) and the sample `dit.ldif` to use the target names. Nothing deployable changes yet.
+
+2. **Schema update, broker‑side compatibility.**
+   Update `oitc-acs.schema` under `doc/` **and** `src/test/resources/ldap/` to carry **both** names as aliases (OpenLDAP `NAME ( 'oitcACSEntryPointRules' 'oitcACSAccesPointRules' )` for the attribute, same for the object class). Push the dual‑name schema into the production LDAP. Existing entries keep working because the old names are still aliases; new entries can use either name.
+
+3. **Broker code update.**
+   Change `LdapService.ENTRY_POINT_ATTRS`, the `objectClass` filter in `findEntryPointByIp`, the `EntryPoint` record javadoc, and the test LDIF fixtures to the new names. The dual‑alias schema from step 2 means LDAP still answers both — no production outage.
+
+4. **Rename of existing directory entries.**
+   `ldapmodify` the production entries: new OU `ou=Entry Points` under `ou=OITC Access Control System,…`, `modrdn`/`moddn` every entry point from the old OU to the new OU, swap attribute names in each entry, swap `objectClass` from `oitcACSAccessPointExtension` to `oitcACSEntryPointExtension`.
+
+5. **Config switch.**
+   Flip `LDAP_BASEDN_ENTRY_POINTS` (in `.envrc` and any deployed env) to the new OU. Restart the broker and verify `LdapBaseDnValidator` + `/metrics`.
+
+6. **Schema cleanup.**
+   Remove the old aliases from `oitc-acs.schema` and push to production. Delete the obsolete OU.
+
+Rolling back: at any step before 4, the broker still runs against the unchanged production LDAP; at step 4+ rollback requires reversing the entry rename, which is why steps 4 and 5 should happen in the same maintenance window.
 
 ---
 

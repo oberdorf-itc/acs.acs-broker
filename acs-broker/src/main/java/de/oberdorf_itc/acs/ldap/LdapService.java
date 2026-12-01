@@ -51,7 +51,7 @@ public class LdapService implements AutoCloseable {
 
     private static final Logger logger = LoggerFactory.getLogger(LdapService.class);
 
-    private static final String[] ENTRY_POINT_ATTRS = {"cn", "l", "oitcACSAccesPointRules"};
+    private static final String[] ENTRY_POINT_ATTRS = {"cn", "l", "oitcACSEntryPointRules"};
     private static final String[] TRANSPONDER_ATTRS = {
             "oitcTransponderID",
             "oitcACSTransponderIsActive",
@@ -113,14 +113,14 @@ public class LdapService implements AutoCloseable {
     public Optional<EntryPoint> findEntryPointByIp(String ipHostNumber) {
         Filter f = Filter.createANDFilter(
                 Filter.createEqualityFilter("objectClass", "ipHost"),
-                Filter.createEqualityFilter("objectClass", "oitcACSAccessPointExtension"),
+                Filter.createEqualityFilter("objectClass", "oitcACSEntryPointExtension"),
                 Filter.createEqualityFilter("ipHostNumber", ipHostNumber));
         return exactlyOne(config.ldapBaseDnEntryPoints(), SearchScope.SUB, f, ENTRY_POINT_ATTRS)
                 .map(e -> new EntryPoint(
                         e.getDN(),
                         e.getAttributeValue("cn"),
                         e.getAttributeValue("l"),
-                        asList(e.getAttributeValues("oitcACSAccesPointRules"))));
+                        asList(e.getAttributeValues("oitcACSEntryPointRules"))));
     }
 
     public Optional<Transponder> findTransponderByUid(String transponderId) {

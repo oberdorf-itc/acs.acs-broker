@@ -139,29 +139,91 @@ Prometheus counters exposed at `/metrics`:
 
 ## Configuration reference
 
-The authoritative list is [`doc/v3-design.md`](doc/v3-design.md) §8. Every
-value may also be supplied via a `{NAME}_FILE` variant for secret delivery
-through Docker/Kubernetes volumes.
+Every setting is supplied through environment variables. The authoritative
+list lives in [`doc/v3-design.md`](doc/v3-design.md) §8; the tables below
+mirror the current code in
+[`ConfigLoader`](acs-broker/src/main/java/de/oberdorf_itc/acs/config/ConfigLoader.java)
+and [`BrokerConfig`](acs-broker/src/main/java/de/oberdorf_itc/acs/config/BrokerConfig.java).
 
-Required env vars (no default):
+Column meanings:
 
-- `MQTT_TOPIC_PREFIX`
-- `LDAP_USERDN`, `LDAP_PASSWORD` (or `LDAP_PASSWORD_FILE`)
-- `LDAP_BASEDN_ENTRY_POINTS`, `LDAP_BASEDN_TRANSPONDERS`, `LDAP_BASEDN_USERS`,
-  `LDAP_BASEDN_ACCESS_ROLES`, `LDAP_BASEDN_ACCESS_RULES`
+- **Required** — `yes` means the broker refuses to start if the variable is
+  unset; `no` means the default applies.
+- **Default** — applied when the variable is unset or unparsable; blank
+  cells mean "no default, value is optional and stays empty".
+- Secret variables (`MQTT_PASSWORD`, `LDAP_PASSWORD`) also accept a
+  `{NAME}_FILE` form: when set, the file's contents are read and used as the
+  value. This is the Docker/Kubernetes secret delivery pattern.
 
-Common overrides:
+### FEIG reader (notification mode)
 
-- `FEIG_LISTENER_ADDR`, `FEIG_LISTENER_PORT`, `FEIG_UID_REVERSE_BYTES`,
-  `FEIG_KEEPALIVE_TIMEOUT_SECONDS`
-- `MQTT_SERVER`, `MQTT_PORT`, `MQTT_TLS`, `MQTT_CACERT_FILE`, `MQTT_QOS`,
-  `MQTT_RETAIN`, `MQTT_CLIENT_ID`, `MQTT_USERNAME`, `MQTT_PASSWORD`
-- `LDAP_SERVER`, `LDAP_PORT`, `LDAP_TLS`, `LDAP_CACERT_FILE`,
-  `LDAP_CONNECTION_POOL_SIZE`, `LDAP_CONNECT_TIMEOUT_SECONDS`,
-  `LDAP_RESPONSE_TIMEOUT_SECONDS`
-- `ACS_NOTIFICATION_DEFAULT`
-- `PROMETHEUS_LISTENER_ADDR`, `PROMETHEUS_LISTENER_PORT`
-- `TZ`, `LOG_LEVEL`
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `FEIG_LISTENER_ADDR` | no | `0.0.0.0` | Bind address for the FEIG TCP listener. |
+| `FEIG_LISTENER_PORT` | no | `10005` | Bind port for the FEIG TCP listener (reader CFG49 destination). |
+| `FEIG_TCP_KEEPALIVE` | no | `true` | Enables TCP keep-alive on the listener socket (`ListenerParam.tcpKeepAlive`). |
+| `FEIG_NOTIFY_ACK` | no | `true` | Sends the 0x32 acknowledgement to every 0x22 BrmEvent (SDK default is `false`). |
+| `FEIG_BRM_QUEUE_MAX` | no | `255` | Maximum BRM queue depth inside the SDK (`brm().setQueueMaxItemCount`). |
+| `FEIG_UID_REVERSE_BYTES` | no | `true` | Reverses the byte order of the UID from `iddToHexString()` before canonicalisation. Provisional default, see design O1. |
+| `FEIG_KEEPALIVE_TIMEOUT_SECONDS` | no | `120` | After this many seconds without a keep-alive the watchdog emits an `error` StatusEvent. Must exceed the reader's CFG41 interval. |
+
+### MQTT publisher
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `MQTT_SERVER` | no | `localhost` | MQTT broker host. |
+| `MQTT_PORT` | no | `1883` | MQTT broker port. |
+| `MQTT_TLS` | no | `false` | Switches the client to `ssl://`. |
+| `MQTT_CACERT_FILE` | no |  | Path to a PEM file with trusted CA certificates. When set, used as the trust store for the TLS handshake. |
+| `MQTT_TLS_INSECURE` | no | `false` | Disables TLS hostname verification. Emits a `WARN` log entry at startup. Do not use in production. |
+| `MQTT_CLIENT_ID` | no |  | Fixed MQTT client ID. Auto-generated if unset. |
+| `MQTT_USERNAME` | no |  | Username for MQTT basic auth. |
+| `MQTT_PASSWORD` | no |  | Password for MQTT basic auth. Prefer the `_FILE` variant. |
+| `MQTT_PASSWORD_FILE` | no |  | File containing the MQTT password. Takes precedence over `MQTT_PASSWORD`. |
+| `MQTT_QOS` | no | `1` | QoS level for every published message. |
+| `MQTT_RETAIN` | no | `false` | Sets the retain flag on every published message. |
+| `MQTT_TOPIC_PREFIX` | **yes** |  | Topic prefix: `{PREFIX}/entrypoints/{readerIp}/access\|status`. |
+
+### LDAP repository
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `LDAP_SERVER` | no | `localhost` | LDAP host. |
+| `LDAP_PORT` | no | `389` | LDAP port (use `636` for TLS). |
+| `LDAP_TLS` | no | `false` | Uses TLS instead of plain LDAP. Requires `LDAP_CACERT_FILE` (no trust-all). |
+| `LDAP_CACERT_FILE` | no |  | Path to a PEM file with trusted CA certificates for LDAP TLS. |
+| `LDAP_USERDN` | **yes** |  | Bind DN for the broker. Design requirement: `uid=Access Control Server,ou=Technical Accounts,…`. |
+| `LDAP_PASSWORD` | **yes** |  | Password for the bind DN. Prefer the `_FILE` variant. |
+| `LDAP_PASSWORD_FILE` | no |  | File containing the LDAP password. Takes precedence over `LDAP_PASSWORD`. |
+| `LDAP_CONNECTION_POOL_SIZE` | no | `4` | Size of the UnboundID connection pool. |
+| `LDAP_CONNECT_TIMEOUT_SECONDS` | no | `5` | TCP connect timeout for new LDAP connections. |
+| `LDAP_RESPONSE_TIMEOUT_SECONDS` | no | `10` | Response timeout applied to every LDAP search (and as `SearchRequest.timeLimitSeconds`). |
+| `LDAP_BASEDN_ENTRY_POINTS` | **yes** |  | Base DN for entry-point (`ipHost` + `oitcACSAccessPointExtension`) lookups. |
+| `LDAP_BASEDN_TRANSPONDERS` | **yes** |  | Base DN for transponder (`oitcTransponder` + `oitcACSTransponderExtension`) lookups. |
+| `LDAP_BASEDN_USERS` | **yes** |  | Base DN for user (`inetOrgPerson` + `oitcACSUserExtension`) lookups. Owner DNs are rejected if they do not sit below this subtree. |
+| `LDAP_BASEDN_ACCESS_ROLES` | **yes** |  | Base DN for role (`organizationalRole` + `oitcACSRoleExtension`) lookups. |
+| `LDAP_BASEDN_ACCESS_RULES` | **yes** |  | Base DN for rule (`oitcACSAccessLimitation`) lookups. |
+
+### ACS behaviour
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `ACS_NOTIFICATION_DEFAULT` | no | `true` | Fallback value for the `notification` field of the AccessEvent when the granting role's `oitcACSSendMailNotification` is absent or the decision is denied (design D8). |
+
+### Prometheus exporter
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `PROMETHEUS_LISTENER_ADDR` | no | `0.0.0.0` | Bind address for the `/metrics` HTTP server. |
+| `PROMETHEUS_LISTENER_PORT` | no | `8080` | Bind port for the `/metrics` HTTP server. |
+
+### General
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `TZ` | no | `UTC` | Timezone for timestamps and rule evaluation. Production uses `Europe/Berlin`. |
+| `LOG_LEVEL` | no | `info` | Log level for the root logger (`log4j2.xml` reads `${env:LOG_LEVEL:-info}`). Accepts `trace`, `debug`, `info`, `warn`, `error`. |
+| `TMPDIR` | no | `/tmp` (falls back to the JVM `java.io.tmpdir`) | Directory used by the MQTT persistence layer for in-flight messages. |
 
 ## Manual end-to-end test
 
