@@ -40,6 +40,63 @@ FEIG CPR50.10 ──TCP:10005──▶ ReaderMessageServer ──▶ MessageHand
 `.tool-versions` pins the Java and Maven versions and works with
 [`asdf`](https://asdf-vm.com/).
 
+### Runtime glibc / libstdc++ requirements
+
+The FEIG native libraries under `libs/7.3.0/` are compiled against a recent
+glibc/libstdc++ pair. At runtime the host (or container base image) must
+provide at least:
+
+| Component | Minimum version | Reason |
+| --- | --- | --- |
+| glibc | `2.34` | `libfedm.so.7` and `libfeisp.so.1` call symbols introduced in `GLIBC_2.33` and `GLIBC_2.34` |
+| libstdc++ | `GLIBCXX_3.4.30` | `libfedm4j.so.7.3.0` and `libfeisp.so.1` were built with gcc 12+ |
+
+Practical distribution matrix:
+
+| Distro | glibc | libstdc++ | Runs FEIG? |
+| --- | --- | --- | --- |
+| Ubuntu 20.04 LTS | 2.31 | `GLIBCXX_3.4.28` | **no** |
+| Debian 11 (bullseye) | 2.31 | `GLIBCXX_3.4.28` | **no** |
+| Ubuntu 22.04 LTS | 2.35 | `GLIBCXX_3.4.30` | yes |
+| Debian 12 (bookworm) | 2.36 | `GLIBCXX_3.4.30` | yes |
+| Ubuntu 24.04 LTS | 2.39 | `GLIBCXX_3.4.33` | yes |
+| Ubuntu 26.04 LTS | 2.43 | `GLIBCXX_3.4.35` | yes |
+| Alpine 3.x (musl) | n/a (musl libc) | — | **no** (FEIG libs are glibc-only) |
+
+Quick self-check on the host or in a container:
+
+```bash
+ldd --version | head -1
+strings /lib/x86_64-linux-gnu/libstdc++.so.6 | grep -oE 'GLIBCXX_[0-9.]+' | sort -V | tail -1
+```
+
+If the host is too old to meet these requirements, run the broker from the
+provided Docker image instead (see the [Container image](#container-image)
+section below). The runtime stage of the Dockerfile uses
+`eclipse-temurin:25-jre` on top of an Ubuntu base that already ships the
+necessary libraries.
+
+The JVM also needs the symlinked `.so` files on two search paths at once —
+`java.library.path` for the initial `System.loadLibrary("fedm4j")` call, and
+`LD_LIBRARY_PATH` for the transitive `NEEDED` entries of the FEIG libraries
+(they have no `RPATH`). The repo's `.envrc` and the container `ENTRYPOINT`
+set both; when running by hand, make sure your shell exports:
+
+```bash
+export LD_LIBRARY_PATH="$PWD/libs/7.3.0${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+```
+
+### Build-host kernel considerations
+
+Building the container image on a host with a Linux kernel older than
+**5.9** (e.g. Ubuntu 20.04 kernel 5.4) runs into `ENOSYS` errors from
+`openat2` / `faccessat2` / `close_range` when the build-stage base image
+uses a modern glibc. The Dockerfile sidesteps this by using an Alpine-based
+Maven image (`maven:3-eclipse-temurin-25-alpine`) for the build stage —
+musl libc never reaches for those syscalls. The runtime stage keeps its
+glibc base image as required by the FEIG libraries; the runtime stage does
+not run `tar`, so it is unaffected.
+
 ## First-time setup
 
 ```bash

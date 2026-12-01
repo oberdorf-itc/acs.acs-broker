@@ -3,20 +3,17 @@
 # -----------------------------------------------------------------------------
 # Stage 1 — build
 # -----------------------------------------------------------------------------
-FROM eclipse-temurin:25-jdk AS build
+# Alpine (musl libc) base: musl does not reach for openat2/faccessat2/
+# close_range, so the build works on hosts whose kernel is older than 5.9
+# (e.g. Ubuntu 20.04, kernel 5.4). The official maven image also has Maven
+# pre-installed, so we avoid the apt-get + curl + tar dance entirely.
+# No exact 3.9.9 tag for JDK 25; 3.10.x is the current Maven 3 stable and
+# compatible with every plugin we use.
+FROM maven:3-eclipse-temurin-25-alpine AS build
 
-ARG MAVEN_VERSION=3.9.9
-ENV MAVEN_HOME=/opt/maven
-# hadolint ignore=DL3008
-RUN apt-get update \
- && apt-get install -y --no-install-recommends curl ca-certificates \
- && rm -rf /var/lib/apt/lists/* \
- && curl -fsSL "https://downloads.apache.org/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz" \
-      -o /tmp/maven.tgz \
- && mkdir -p "${MAVEN_HOME}" \
- && tar -xzf /tmp/maven.tgz --strip-components=1 -C "${MAVEN_HOME}" \
- && rm /tmp/maven.tgz \
- && ln -s "${MAVEN_HOME}/bin/mvn" /usr/local/bin/mvn
+# installToMavenRepo.bash has a #!/bin/bash shebang; Alpine ships ash only.
+# hadolint ignore=DL3018
+RUN apk add --no-cache bash
 
 WORKDIR /src
 
@@ -39,13 +36,13 @@ RUN cd acs-broker && mvn -B -q -DskipTests package
 FROM eclipse-temurin:25-jre
 
 LABEL site.local.program.name="acs-broker"
-LABEL site.local.program.version="1.0.0"
+LABEL site.local.program.version="3.0.0"
 LABEL org.opencontainers.image.source="https://github.com/oberdorf-itc/acs.acs-broker"
 LABEL org.opencontainers.image.description="OITC Access Control System: ACS Broker"
-LABEL org.opencontainers.image.licenses="See LICENSE"
+LABEL org.opencontainers.image.licenses="Apache License, Version 2.0"
 
-RUN groupadd -r acs -g 10001 \
- && useradd -r -u 10001 -g acs -m -d /home/acs -s /usr/sbin/nologin acs
+RUN groupadd -r acs -g 18693 \
+ && useradd -r -u 18693 -g acs -m -d /home/acs -s /usr/sbin/nologin acs
 
 WORKDIR /opt/acs-broker
 
@@ -65,8 +62,7 @@ RUN mkdir -p /secrets && chown acs:acs /secrets
 USER acs
 
 ENV JAVA_LIBRARY_PATH=/opt/acs-broker/libs
-# Linker search path for the FEIG .so's transitive deps (see .envrc for the
-# same workaround on the host side): libfedm4j.so.7.3.0 declares
+# Linker search path for the FEIG .so's transitive deps: libfedm4j.so.7.3.0 declares
 # NEEDED libfedm.so.7 and has no RPATH, so the Linux dynamic linker has to
 # resolve the sibling .so files via LD_LIBRARY_PATH.
 ENV LD_LIBRARY_PATH=/opt/acs-broker/libs
