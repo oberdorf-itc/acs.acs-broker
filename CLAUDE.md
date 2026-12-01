@@ -16,14 +16,20 @@ OITC Access Control System (ACS) Broker — a Java service that listens for even
 The FEIG proprietary JARs must be installed into the local Maven repository before any build will succeed:
 
 ```bash
-bash libs/installToMavenRepo.bash
+bash libs/7.3.0/installToMavenRepo.bash
 ```
 
 The native shared libraries (`.so` files in `libs/`) also need versioned symlinks created on the build host:
 
 ```bash
-cd libs && bash createSymlinks.bash
+cd libs/7.3.0 && bash createSymlinks.bash
 ```
+
+## Design
+
+The application design is defined in file docs/v3-design.md
+
+Read docs/v3-design.md
 
 ## Build and test
 

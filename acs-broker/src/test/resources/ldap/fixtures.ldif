@@ -1,0 +1,161 @@
+dn: dc=example,dc=com
+objectClass: top
+objectClass: domain
+dc: example
+
+dn: ou=acs,dc=example,dc=com
+objectClass: organizationalUnit
+ou: acs
+
+dn: ou=entrypoints,ou=acs,dc=example,dc=com
+objectClass: organizationalUnit
+ou: entrypoints
+
+dn: cn=door-main,ou=entrypoints,ou=acs,dc=example,dc=com
+objectClass: top
+objectClass: ipHost
+objectClass: device
+objectClass: oitcACSAccessPointExtension
+cn: door-main
+l: Front door
+ipHostNumber: 10.1.1.10
+oitcACSAccesPointRules: staff:noLimit
+oitcACSAccesPointRules: intern:weekdaysOnly
+oitcACSAccesPointRules: unknownRole:noLimit
+oitcACSAccesPointRules: staff:missingRule
+oitcACSAccesPointRules: malformed-pair-no-colon
+
+dn: cn=door-back,ou=entrypoints,ou=acs,dc=example,dc=com
+objectClass: top
+objectClass: ipHost
+objectClass: device
+objectClass: oitcACSAccessPointExtension
+cn: door-back
+ipHostNumber: 10.1.1.11
+oitcACSAccesPointRules: staff:allRuleAttrs
+
+dn: ou=transponders,ou=acs,dc=example,dc=com
+objectClass: organizationalUnit
+ou: transponders
+
+dn: oitcTransponderID=AABBCCDD,ou=transponders,ou=acs,dc=example,dc=com
+objectClass: top
+objectClass: oitcTransponder
+objectClass: oitcACSTransponderExtension
+oitcTransponderID: AABBCCDD
+oitcACSTransponderIsActive: TRUE
+oitcACSTransponderOwnerDN: uid=jdoe,ou=users,dc=example,dc=com
+oitcACSTransponderRandomSecret: tr-secret-xyz
+
+dn: oitcTransponderID=INACTIVE1,ou=transponders,ou=acs,dc=example,dc=com
+objectClass: top
+objectClass: oitcTransponder
+objectClass: oitcACSTransponderExtension
+oitcTransponderID: INACTIVE1
+oitcACSTransponderIsActive: FALSE
+oitcACSTransponderOwnerDN: uid=jdoe,ou=users,dc=example,dc=com
+oitcACSTransponderRandomSecret: ina-secret
+
+dn: oitcTransponderID=NOOWNER1,ou=transponders,ou=acs,dc=example,dc=com
+objectClass: top
+objectClass: oitcTransponder
+objectClass: oitcACSTransponderExtension
+oitcTransponderID: NOOWNER1
+oitcACSTransponderIsActive: TRUE
+
+dn: cn=dup-a,ou=transponders,ou=acs,dc=example,dc=com
+objectClass: top
+objectClass: device
+objectClass: oitcTransponder
+objectClass: oitcACSTransponderExtension
+cn: dup-a
+oitcTransponderID: DUPE0001
+oitcACSTransponderIsActive: TRUE
+
+dn: cn=dup-b,ou=transponders,ou=acs,dc=example,dc=com
+objectClass: top
+objectClass: device
+objectClass: oitcTransponder
+objectClass: oitcACSTransponderExtension
+cn: dup-b
+oitcTransponderID: DUPE0001
+oitcACSTransponderIsActive: TRUE
+
+dn: ou=roles,ou=acs,dc=example,dc=com
+objectClass: organizationalUnit
+ou: roles
+
+dn: cn=staff,ou=roles,ou=acs,dc=example,dc=com
+objectClass: top
+objectClass: organizationalRole
+objectClass: oitcACSRoleExtension
+cn: staff
+oitcACSSendMailNotification: TRUE
+
+dn: cn=intern,ou=roles,ou=acs,dc=example,dc=com
+objectClass: top
+objectClass: organizationalRole
+objectClass: oitcACSRoleExtension
+cn: intern
+
+dn: ou=rules,ou=acs,dc=example,dc=com
+objectClass: organizationalUnit
+ou: rules
+
+dn: cn=noLimit,ou=rules,ou=acs,dc=example,dc=com
+objectClass: top
+objectClass: oitcACSAccessLimitation
+cn: noLimit
+
+dn: cn=weekdaysOnly,ou=rules,ou=acs,dc=example,dc=com
+objectClass: top
+objectClass: oitcACSAccessLimitation
+cn: weekdaysOnly
+oitcACSLimitationWeekday: mo,tu,we,th,fr
+
+dn: cn=allRuleAttrs,ou=rules,ou=acs,dc=example,dc=com
+objectClass: top
+objectClass: oitcACSAccessLimitation
+cn: allRuleAttrs
+oitcACSLimitationDateFrame: 20260101-20261231
+oitcACSLimitationTimeFrame: 0800-1800
+oitcACSLimitationWeekday: mo,tu,we,th,fr
+oitcACSLimitationWeekNumberDivisor: 2
+oitcACSLimitationWeekNumberOffset: 0
+
+dn: ou=users,dc=example,dc=com
+objectClass: organizationalUnit
+ou: users
+
+dn: ou=external,dc=example,dc=com
+objectClass: organizationalUnit
+ou: external
+
+dn: uid=outside,ou=external,dc=example,dc=com
+objectClass: top
+objectClass: inetOrgPerson
+uid: outside
+cn: Outside User
+sn: User
+
+dn: uid=jdoe,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: inetOrgPerson
+objectClass: oitcACSUserExtension
+uid: jdoe
+uid: U000001
+cn: Jane Doe
+sn: Doe
+displayName: Jane D.
+oitcBirthday: 19900101
+oitcACSRoleName: staff
+oitcACSRoleName: intern
+
+dn: uid=noroles,ou=users,dc=example,dc=com
+objectClass: top
+objectClass: inetOrgPerson
+objectClass: oitcACSUserExtension
+uid: noroles
+cn: No Roles
+sn: Roles
+oitcBirthday: 19950505

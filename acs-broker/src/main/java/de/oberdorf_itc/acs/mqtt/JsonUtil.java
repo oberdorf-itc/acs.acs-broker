@@ -3,80 +3,81 @@ package de.oberdorf_itc.acs.mqtt;
 import de.oberdorf_itc.acs.model.AccessEvent;
 import de.oberdorf_itc.acs.model.StatusEvent;
 
-public class JsonUtil {
+/**
+ * Hand-written JSON serialiser for the broker's MQTT payloads. No external
+ * library is used so that the output stays byte-stable and matches the fixed
+ * field order expected by downstream consumers.
+ */
+public final class JsonUtil {
 
     private JsonUtil() {}
 
     /**
-     * Serializes an AccessEvent to JSON.
-     *
-     * Output matches "Access message format when opening a door" schema
-     * from mqtt-message-reference.md.
-     * @param e the AccessEvent to serialize
-     * @return a JSON string representing the AccessEvent
+     * Serialises an AccessEvent in the field order required by the
+     * "Access message format when opening a door" schema.
      */
     public static String toJson(AccessEvent e) {
         return "{"
-            + jsonStr("timestamp",            e.getTimestamp())           + ","
-            + jsonStr("entrypoint_ip",        e.getEntrypoint_ip())       + ","
-            + jsonStr("entrypoint_location",  e.getEntrypoint_location()) + ","
-            + jsonStr("transponder_uid",      e.getTransponder_uid())     + ","
-            + jsonStr("user_id",              e.getUser_id())             + ","
-            + jsonStr("user_dn",              e.getUser_dn())             + ","
-            + jsonStr("user_display_name",    e.getUser_display_name())   + ","
-            + jsonStr("status",               e.getStatus())              + ","
-            + jsonBool("notification",        e.isNotification())
+            + jsonStr("timestamp",            e.timestamp())           + ","
+            + jsonStr("entrypoint_ip",        e.entrypoint_ip())       + ","
+            + jsonStr("entrypoint_location",  e.entrypoint_location()) + ","
+            + jsonStr("transponder_uid",      e.transponder_uid())     + ","
+            + jsonStr("user_id",              e.user_id())             + ","
+            + jsonStr("user_dn",              e.user_dn())             + ","
+            + jsonStr("user_display_name",    e.user_display_name())   + ","
+            + jsonStr("status",               e.status())              + ","
+            + jsonBool("notification",        e.notification())
             + "}";
     }
 
     /**
-     * Serializes a StatusEvent to JSON.
-     *
-     * Output matches "ACS Server status" schema from mqtt-message-reference.md.
-     * @param e the StatusEvent to serialize
-     * @return a JSON string representing the StatusEvent
+     * Serialises a StatusEvent in the field order required by the
+     * "ACS Server status" schema.
      */
     public static String toJson(StatusEvent e) {
         return "{"
-            + jsonStr("timestamp",   e.getTimestamp())    + ","
-            + jsonStr("severity",    e.getSeverity())     + ","
-            + jsonStr("status",      e.getStatus())       + ","
-            + jsonStr("description", e.getDescription())
+            + jsonStr("timestamp",   e.timestamp())   + ","
+            + jsonStr("severity",    e.severity())    + ","
+            + jsonStr("status",      e.status())      + ","
+            + jsonStr("description", e.description())
             + "}";
     }
 
-    /**
-     * Formats a key-value pair as a JSON string, escaping special characters in the key and value.
-     * @param key the JSON key
-     * @param value the JSON value
-     * @return a JSON string in the format "key":"value", with special characters escaped
-     */
     private static String jsonStr(String key, String value) {
         return "\"" + escape(key) + "\":\"" + escape(value) + "\"";
     }
 
-    /**
-     * Formats a key-boolean pair as a JSON string, escaping special characters in the key.
-     * @param key the JSON key
-     * @param value the boolean value
-     * @return a JSON string in the format "key":value, with special characters in the key escaped
-     */
     private static String jsonBool(String key, boolean value) {
         return "\"" + escape(key) + "\":" + value;
     }
 
     /**
-     * Escapes special characters in a string for safe inclusion in JSON.
-     *
-     * @param s the input string to escape
-     * @return the escaped string, with special characters replaced by their JSON escape sequences
+     * Escapes a string so it can be embedded inside JSON double quotes.
+     * Covers the quote, backslash, and every control character below 0x20
+     * using backslash-u notation (as required by RFC 8259).
      */
-    private static String escape(String s) {
+    static String escape(String s) {
         if (s == null) return "";
-        return s.replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\n", "\\n")
-                .replace("\r", "\\r")
-                .replace("\t", "\\t");
+        StringBuilder sb = new StringBuilder(s.length() + 8);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"'  -> sb.append("\\\"");
+                case '\\' -> sb.append("\\\\");
+                case '\b' -> sb.append("\\b");
+                case '\f' -> sb.append("\\f");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                default -> {
+                    if (c < 0x20) {
+                        sb.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+                }
+            }
+        }
+        return sb.toString();
     }
 }

@@ -11,9 +11,10 @@
     <name>${project.groupId}:${project.artifactId}</name>
     <url>https://www.oberdorf-itc.de/</url>
     <properties>
-        <java.version>25</java.version>
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <junit.version>5.11.4</junit.version>
+        <mockito.version>5.14.2</mockito.version>
     </properties>
     <dependencies>
         <!-- FEIG Elektronic GmbH libraries -->
@@ -21,16 +22,6 @@
             <groupId>de.feig</groupId>
             <artifactId>fedm-java-api</artifactId>
             <version>7.3.0</version>
-        </dependency>
-        <dependency>
-            <groupId>de.feig</groupId>
-            <artifactId>fedm-service-java-api</artifactId>
-            <version>11.4.0</version>
-        </dependency>
-        <dependency>
-            <groupId>de.feig</groupId>
-            <artifactId>fedm-funit-java-api</artifactId>
-            <version>1.1.0</version>
         </dependency>
         <!-- Logging -->
         <dependency>
@@ -43,14 +34,13 @@
             <artifactId>log4j-slf4j2-impl</artifactId>
             <version>2.25.4</version>
         </dependency>
-        <!-- Dependent Libraries to listen to MQTT topics -->
-        <!-- https://mvnrepository.com/artifact/org.eclipse.paho/org.eclipse.paho.client.mqttv3 -->
+        <!-- MQTT client -->
         <dependency>
             <groupId>org.eclipse.paho</groupId>
             <artifactId>org.eclipse.paho.client.mqttv3</artifactId>
             <version>1.2.5</version>
         </dependency>
-        <!-- Dependencies related to Prometheus exporter-->
+        <!-- Prometheus exporter -->
         <dependency>
             <groupId>io.prometheus</groupId>
             <artifactId>prometheus-metrics-core</artifactId>
@@ -66,17 +56,41 @@
             <artifactId>prometheus-metrics-exporter-httpserver</artifactId>
             <version>1.5.1</version>
         </dependency>
-        <!-- LDAP handling -->
+        <!-- LDAP -->
         <dependency>
             <groupId>com.unboundid</groupId>
-            <artifactId>unboundid-ldapsdk-minimal-edition</artifactId>
-            <version>3.2.1</version>
+            <artifactId>unboundid-ldapsdk</artifactId>
+            <version>7.0.1</version>
         </dependency>
-        <!-- JUnit Tests -->
+        <!-- Tests -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter-api</artifactId>
-            <version>6.0.3</version>
+            <version>${junit.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter-engine</artifactId>
+            <version>${junit.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter-params</artifactId>
+            <version>${junit.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <version>${mockito.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-junit-jupiter</artifactId>
+            <version>${mockito.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
@@ -93,9 +107,23 @@
                     <artifactId>maven-compiler-plugin</artifactId>
                     <version>3.15.0</version>
                     <configuration>
-                        <source>${jdk.version}</source>
-                        <target>${jdk.version}</target>
                         <release>${maven.compiler.release}</release>
+                    </configuration>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-surefire-plugin</artifactId>
+                    <version>3.5.2</version>
+                    <configuration>
+                        <argLine>--enable-native-access=ALL-UNNAMED</argLine>
+                    </configuration>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-failsafe-plugin</artifactId>
+                    <version>3.5.2</version>
+                    <configuration>
+                        <argLine>--enable-native-access=ALL-UNNAMED</argLine>
                     </configuration>
                 </plugin>
                 <plugin>
@@ -190,6 +218,22 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-dependency-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>integration-test</goal>
+                            <goal>verify</goal>
+                        </goals>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>

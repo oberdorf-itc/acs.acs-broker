@@ -1,26 +1,24 @@
 package de.oberdorf_itc.acs.mqtt;
 
+import de.oberdorf_itc.acs.config.BrokerConfig;
+import de.oberdorf_itc.acs.metrics.BrokerMetrics;
 import de.oberdorf_itc.acs.model.AccessEvent;
 import de.oberdorf_itc.acs.model.StatusEvent;
-import io.prometheus.metrics.core.metrics.Counter;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyManagementException;
+import java.security.GeneralSecurityException;
 import java.security.KeyStore;
-import java.security.KeyStoreException;
-import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
 import java.util.Collection;
-import java.util.Map;
-import java.security.cert.Certificate;
-import java.security.cert.CertificateException;
-import java.util.HashMap;
+import java.util.function.Function;
+import java.util.regex.Pattern;
 import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManagerFactory;
+import org.eclipse.paho.client.mqttv3.IMqttClient;
 import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
 import org.eclipse.paho.client.mqttv3.MqttException;
@@ -29,176 +27,141 @@ import org.eclipse.paho.client.mqttv3.persist.MqttDefaultFilePersistence;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+/**
+ * Publishes {@link AccessEvent}/{@link StatusEvent} payloads to the broker's
+ * MQTT topics. The class owns a single {@link IMqttClient} instance and is
+ * thread-safe for publishing once {@link #connect()} has succeeded.
+ */
 public class MqttPublisher {
-    private static final Logger logger = LoggerFactory.getLogger(de.oberdorf_itc.acs.mqtt.MqttPublisher.class);
-    private Map<String, Object> configuration = new HashMap<String, Object>();
-    private Map<String, Counter> metrics = new HashMap<String, Counter>();
-    private MqttClient mqttClient;
+
+    private static final Logger logger = LoggerFactory.getLogger(MqttPublisher.class);
+
+    /** IPv4 dotted-quad, 0.0.0.0 .. 255.255.255.255. Blocks MQTT wildcards and slashes. */
+    private static final Pattern IPV4 = Pattern.compile(
+            "^(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)(\\.(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)){3}$");
+
+    private final BrokerConfig config;
+    private final BrokerMetrics metrics;
+    private final Function<String, IMqttClient> clientFactory;
+    private IMqttClient mqttClient;
     private String mqttBroker;
 
-    /**
-     * Constructor for MqttPublisher class. Initializes the MQTT publisher with the provided configuration.
-     * @param configuration A map containing the configuration parameters for the MQTT publisher, such as broker URL, client ID, topic prefix, and TLS settings.
-     * @return None
-     */
-    public MqttPublisher(Map<String, Object> configuration, Map<String, Counter> metrics) {
-        logger.trace("Constructor: MqttPublisher(Map<String, Object> configuration = {}, Map<String, Counter> metrics = {})", configuration, metrics);
+    public MqttPublisher(BrokerConfig config, BrokerMetrics metrics) {
+        this(config, metrics, defaultFactory(config));
+    }
+
+    /** Test seam: injects a client factory keyed by the resolved broker URL. */
+    MqttPublisher(BrokerConfig config, BrokerMetrics metrics, Function<String, IMqttClient> clientFactory) {
+        this.config = config;
         this.metrics = metrics;
-        this.configuration = configuration;
-        }
+        this.clientFactory = clientFactory;
+    }
 
-    /**
-     * Connect to the MQTT broker using the configuration parameters provided in the constructor. Set up the connection options, including TLS settings if enabled, and establish a connection to the broker. Log the connection status and handle any exceptions that may occur during the connection process.
-     * @param None
-     * @return None
-     * @throws MqttException if an error occurs while connecting to the MQTT broker
-     * @throws CertificateException if an error occurs while processing the certificate for TLS connection
-     * @throws KeyStoreException if an error occurs while loading the key store
-     * @throws IOException if an error occurs while reading the certificate file
-     * @throws NoSuchAlgorithmException if the specified algorithm is not available
-     * @throws KeyManagementException if an error occurs while managing the key store
-     */
-    public void connect() throws MqttException, CertificateException, KeyStoreException, NoSuchAlgorithmException, IOException, KeyManagementException {
-        logger.trace("Method: connect()");
-
+    public void connect() throws MqttException, GeneralSecurityException, IOException {
         MqttConnectOptions connOpts = new MqttConnectOptions();
         connOpts.setCleanSession(true);
         connOpts.setAutomaticReconnect(true);
         connOpts.setConnectionTimeout(10);
         connOpts.setKeepAliveInterval(60);
 
-        String mqttBroker = (String) this.configuration.get("MQTT_SERVER") + ":" + this.configuration.get("MQTT_PORT");
-        if ((boolean) this.configuration.get("MQTT_TLS")) {
-            mqttBroker = "ssl://" + mqttBroker;
+        String scheme = config.mqttTls() ? "ssl://" : "tcp://";
+        this.mqttBroker = scheme + config.mqttServer() + ":" + config.mqttPort();
 
-            if ((boolean) this.configuration.get("MQTT_TLS_INSECURE")) {
-                System.setProperty("com.ibm.ssl.disableHostnameVerification", "true");
+        if (config.mqttTls()) {
+            if (config.mqttTlsInsecure()) {
+                logger.warn("MQTT_TLS_INSECURE=true: hostname verification is disabled. Do not use in production.");
+                connOpts.setHttpsHostnameVerificationEnabled(false);
             }
-            if (this.configuration.get("MQTT_CACERT_FILE") != null) {
-                System.setProperty("javax.net.ssl.trustStore", (String) this.configuration.get("MQTT_CACERT_FILE"));
-                InputStream certInput = new FileInputStream((String) this.configuration.get("MQTT_CACERT_FILE"));
-                CertificateFactory certFactory = CertificateFactory.getInstance("X.509");
-                Collection<? extends Certificate> certs = certFactory.generateCertificates(certInput);
-                KeyStore trustStore = KeyStore.getInstance(KeyStore.getDefaultType());
-                trustStore.load(null, null);
-                int index = 0;
-                for (Certificate cert : certs) {
-                    String alias = "serverr_ca_" + index++;
-                    trustStore.setCertificateEntry(alias, cert);
-                }
-                TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-                tmf.init(trustStore);
-                SSLContext sslContext = SSLContext.getInstance("TLS");
-                sslContext.init(null, tmf.getTrustManagers(), new SecureRandom());
-                SSLContext.setDefault(sslContext);
-                SSLSocketFactory sslSocketFactory = sslContext.getSocketFactory();
-                connOpts.setSocketFactory(sslSocketFactory);
+            if (config.mqttCacertPath() != null) {
+                connOpts.setSocketFactory(buildSslContext(config.mqttCacertPath()).getSocketFactory());
             }
+        }
+
+        logger.info("MQTT broker: {}", mqttBroker);
+
+        if (config.mqttUsername() != null && config.mqttPassword().isPresent()) {
+            logger.debug("MQTT username: set, password: set");
+            connOpts.setUserName(config.mqttUsername());
+            connOpts.setPassword(config.mqttPassword().reveal().toCharArray());
         } else {
-            mqttBroker = "tcp://" + mqttBroker;
-        }
-        this.mqttBroker = mqttBroker;
-        logger.debug("MQTT Broker: {}", mqttBroker);
-
-        String mqttClientId = (String) this.configuration.get("MQTT_CLIENT_ID");
-        if (mqttClientId == null) {
-            mqttClientId = MqttClient.generateClientId();
-        }
-        logger.debug("MQTT Client ID: {}", mqttClientId);
-
-        if (this.configuration.get("MQTT_USERNAME") != null && this.configuration.get("MQTT_PASSWORD") != null) {
-            logger.debug("MQTT Username: {}", this.configuration.get("MQTT_USERNAME"));
-            logger.debug("MQTT Password: set");
-            connOpts.setUserName((String) this.configuration.get("MQTT_USERNAME"));
-            String password = (String) this.configuration.get("MQTT_PASSWORD");
-            connOpts.setPassword(password.toCharArray());
-        } else {
-            logger.debug("MQTT Username: not set");
+            logger.debug("MQTT username: not set");
         }
 
-        // Specify directory for storing messages
-        logger.debug("Define MQTT persistence directory to: {}", this.configuration.get("java.io.tmpdir"));
-        MqttDefaultFilePersistence persistence = new MqttDefaultFilePersistence((String) this.configuration.get("java.io.tmpdir"));
-
-        @SuppressWarnings("resource")
-        MqttClient mqttClient = new MqttClient(mqttBroker, mqttClientId, persistence);
-        try {
-            mqttClient.connect(connOpts);
-        } catch (MqttException mqttException) {
-            logger.error("Error connecting to MQTT server: {}", mqttException.getMessage());
-            mqttException.printStackTrace();
-            System.exit(1);
-        }
-        logger.debug("Successfully connected to MQTT server.");
+        this.mqttClient = clientFactory.apply(mqttBroker);
+        mqttClient.connect(connOpts);
+        logger.info("Connected to MQTT broker at {}", mqttBroker);
     }
 
-    /**
-     * Disconnect from the MQTT broker if the client is currently connected. Log the disconnection event.
-     * @param None
-     * @return None
-     * @throws MqttException if an error occurs while disconnecting from the MQTT broker
-     */
     public void disconnect() throws MqttException {
-        logger.trace("Method: disconnect()");
         if (mqttClient != null && mqttClient.isConnected()) {
             mqttClient.disconnect();
             logger.info("Disconnected from MQTT broker at {}", mqttBroker);
         }
     }
 
-    /**
-     * Publishes a RFID readers keepalive status event.
-     *
-     * Topic: [..]/oitc-acs/entrypoints/<readerIp>/status
-     *
-     * @param readerIp  IPv4 address of the RFID reader
-     * @param event     Keepalive status event data
-     * @throws MqttException if an error occurs while publishing the message to the MQTT broker
-     */
     public void publishStatus(String readerIp, StatusEvent event) throws MqttException {
-        logger.trace("Method: publishStatus(String readerIp = {}, StatusEvent event = {})", readerIp, event);
-        String topic   = this.configuration.get("MQTT_TOPIC_PREFIX") + "/entrypoints/" + readerIp + "/status";
-        String payload = JsonUtil.toJson(event);
-        metrics.get("reader_notification_events").labelValues(readerIp).inc();
-        publish(topic, payload);
+        String topic = topic(readerIp, "status");
+        metrics.readerNotificationEvents().labelValues(readerIp).inc();
+        publish(topic, JsonUtil.toJson(event));
     }
 
-    /**
-     * Publishes an access event (granted or denied).
-     *
-     * Topic: [..]/oitc-acs/entrypoints/<readerIp>/access
-     *
-     * @param readerIp  IPv4 address of the RFID reader
-     * @param event     Access event data
-     * @throws MqttException if an error occurs while publishing the message to the MQTT broker
-     */
     public void publishAccess(String readerIp, AccessEvent event) throws MqttException {
-        logger.trace("Method: publishAccess(String readerIp = {}, AccessEvent event = {})", readerIp, event);
-        String topic   = this.configuration.get("MQTT_TOPIC_PREFIX") + "/entrypoints/" + readerIp + "/access";
-        String payload = JsonUtil.toJson(event);
-        if (event.getStatus() != null && event.getStatus().equals("granted")) {
-            metrics.get("mqtt_messages_sent_access_granted").labelValues(readerIp).inc();
+        String topic = topic(readerIp, "access");
+        if (AccessEvent.STATUS_GRANTED.equals(event.status())) {
+            metrics.mqttMessagesSentAccessGranted().labelValues(readerIp).inc();
         } else {
-            metrics.get("mqtt_messages_sent_access_denied").labelValues(readerIp).inc();
+            metrics.mqttMessagesSentAccessDenied().labelValues(readerIp).inc();
         }
-        publish(topic, payload);
+        publish(topic, JsonUtil.toJson(event));
     }
 
-    /**
-     * Publishes a message to the specified MQTT topic with the given JSON payload. The method checks if the MQTT client is connected before attempting to publish the message. It sets the Quality of Service (QoS) and retained flag based on the configuration parameters, and logs the published message. If the MQTT client is not connected, it throws an IllegalStateException.
-     * @param topic The MQTT topic to which the message should be published
-     * @param jsonPayload The JSON payload to be published to the MQTT topic
-     * @throws MqttException if an error occurs while publishing the message to the MQTT broker
-     */
+    private String topic(String readerIp, String leaf) {
+        if (readerIp == null || !IPV4.matcher(readerIp).matches()) {
+            throw new IllegalArgumentException("Invalid IPv4 address for topic: " + readerIp);
+        }
+        return config.mqttTopicPrefix() + "/entrypoints/" + readerIp + "/" + leaf;
+    }
+
     private void publish(String topic, String jsonPayload) throws MqttException {
         if (mqttClient == null || !mqttClient.isConnected()) {
             throw new IllegalStateException("MQTT client is not connected");
         }
         MqttMessage msg = new MqttMessage(jsonPayload.getBytes(StandardCharsets.UTF_8));
-        msg.setQos(this.configuration.get("MQTT_QOS") != null ? (int) this.configuration.get("MQTT_QOS") : 1);
-        msg.setRetained(this.configuration.get("MQTT_RETAIN") != null ? (boolean) this.configuration.get("MQTT_RETAIN") : false);
+        msg.setQos(config.mqttQos());
+        msg.setRetained(config.mqttRetain());
         mqttClient.publish(topic, msg);
-        metrics.get("mqtt_messages_sent").inc();
-        logger.debug("Published message to topic {}: {}", topic, jsonPayload);
+        metrics.mqttMessagesSent().inc();
+        logger.debug("Published message to topic {}", topic);
+    }
+
+    private static SSLContext buildSslContext(String cacertPath) throws GeneralSecurityException, IOException {
+        CertificateFactory certFactory = CertificateFactory.getInstance("X.509");
+        Collection<? extends Certificate> certs;
+        try (InputStream certInput = new FileInputStream(cacertPath)) {
+            certs = certFactory.generateCertificates(certInput);
+        }
+        KeyStore trustStore = KeyStore.getInstance(KeyStore.getDefaultType());
+        trustStore.load(null, null);
+        int index = 0;
+        for (Certificate cert : certs) {
+            trustStore.setCertificateEntry("mqtt_ca_" + index++, cert);
+        }
+        TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        tmf.init(trustStore);
+        SSLContext sslContext = SSLContext.getInstance("TLS");
+        sslContext.init(null, tmf.getTrustManagers(), new SecureRandom());
+        return sslContext;
+    }
+
+    private static Function<String, IMqttClient> defaultFactory(BrokerConfig config) {
+        return brokerUrl -> {
+            try {
+                String clientId = config.mqttClientId() != null ? config.mqttClientId() : MqttClient.generateClientId();
+                MqttDefaultFilePersistence persistence = new MqttDefaultFilePersistence(config.tmpDir());
+                return new MqttClient(brokerUrl, clientId, persistence);
+            } catch (MqttException e) {
+                throw new RuntimeException("Failed to create MQTT client", e);
+            }
+        };
     }
 }
