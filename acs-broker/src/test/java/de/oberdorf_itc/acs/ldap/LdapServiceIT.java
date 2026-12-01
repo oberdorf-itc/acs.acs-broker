@@ -11,6 +11,7 @@ import com.unboundid.ldap.listener.InMemoryDirectoryServer;
 import com.unboundid.ldap.sdk.LDAPConnection;
 import com.unboundid.ldap.sdk.LDAPConnectionPool;
 import de.oberdorf_itc.acs.config.BrokerConfig;
+import de.oberdorf_itc.acs.config.FeigSdkTrace;
 import de.oberdorf_itc.acs.config.Secret;
 import de.oberdorf_itc.acs.ldap.model.EntryPoint;
 import de.oberdorf_itc.acs.ldap.model.Owner;
@@ -35,6 +36,7 @@ class LdapServiceIT {
 
         BrokerConfig cfg = new BrokerConfig(
                 "0.0.0.0", 10005, true, true, 255, true, 120, 300,
+                FeigSdkTrace.OFF, false,
                 "mqtt.example.com", 1883, false, null, false,
                 "client", null, Secret.of(null), 1, false, "oitc-acs",
                 "127.0.0.1", server.getListenPort(), false, null,

@@ -12,6 +12,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Evaluates an {@link Rule} against the current time (v3-design §6 rule
@@ -24,6 +26,8 @@ import java.util.Map;
  * <p>Thread-safe once constructed (the {@link Clock} is used read-only).</p>
  */
 public final class RuleEvaluator {
+
+    private static final Logger logger = LoggerFactory.getLogger(RuleEvaluator.class);
 
     private static final Map<String, DayOfWeek> WEEKDAYS = Map.of(
             "mo", DayOfWeek.MONDAY,
@@ -45,28 +49,39 @@ public final class RuleEvaluator {
         List<String> warnings = new ArrayList<>();
         boolean passed = true;
 
+        logger.trace("Evaluating rule '{}' at {}", rule.cn(), now);
+
         if (rule.dateFrame() != null) {
-            if (!checkDateFrame(rule.dateFrame(), now.toLocalDate(), warnings, rule.cn())) {
+            boolean ok = checkDateFrame(rule.dateFrame(), now.toLocalDate(), warnings, rule.cn());
+            logger.trace("rule '{}': dateFrame {} vs {} -> {}", rule.cn(), rule.dateFrame(), now.toLocalDate(), ok);
+            if (!ok) {
                 passed = false;
             }
         }
         if (rule.timeFrame() != null) {
-            if (!checkTimeFrame(rule.timeFrame(), now.toLocalTime(), warnings, rule.cn())) {
+            boolean ok = checkTimeFrame(rule.timeFrame(), now.toLocalTime(), warnings, rule.cn());
+            logger.trace("rule '{}': timeFrame {} vs {} -> {}", rule.cn(), rule.timeFrame(), now.toLocalTime(), ok);
+            if (!ok) {
                 passed = false;
             }
         }
         if (rule.weekday() != null) {
-            if (!checkWeekday(rule.weekday(), now.getDayOfWeek(), warnings, rule.cn())) {
+            boolean ok = checkWeekday(rule.weekday(), now.getDayOfWeek(), warnings, rule.cn());
+            logger.trace("rule '{}': weekday {} vs {} -> {}", rule.cn(), rule.weekday(), now.getDayOfWeek(), ok);
+            if (!ok) {
                 passed = false;
             }
         }
         if (rule.weekNumberDivisor() != null) {
-            if (!checkWeekNumber(rule.weekNumberDivisor(),
-                    rule.weekNumberOffset() == null ? 0 : rule.weekNumberOffset(),
-                    now, warnings, rule.cn())) {
+            int offset = rule.weekNumberOffset() == null ? 0 : rule.weekNumberOffset();
+            boolean ok = checkWeekNumber(rule.weekNumberDivisor(), offset, now, warnings, rule.cn());
+            logger.trace("rule '{}': ISO week {} (+{}) % {} == 0 -> {}", rule.cn(),
+                    now.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR), offset, rule.weekNumberDivisor(), ok);
+            if (!ok) {
                 passed = false;
             }
         }
+        logger.trace("rule '{}' result: passed={}, warnings={}", rule.cn(), passed, warnings);
         return new Result(passed, warnings);
     }
 

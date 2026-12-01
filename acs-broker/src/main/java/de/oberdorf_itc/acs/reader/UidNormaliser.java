@@ -3,6 +3,8 @@ package de.oberdorf_itc.acs.reader;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Normalises a raw hex UID produced by {@code TagItem.iddToHexString()} into
@@ -14,6 +16,8 @@ import java.util.regex.Pattern;
  * is still required for the CPR50 under SDK 7.3.0.</p>
  */
 public final class UidNormaliser {
+
+    private static final Logger logger = LoggerFactory.getLogger(UidNormaliser.class);
 
     private static final Pattern HEX = Pattern.compile("^[0-9A-F]+$");
     private static final Pattern CANONICAL = Pattern.compile("^[0-9A-F]{8,20}$");
@@ -28,16 +32,20 @@ public final class UidNormaliser {
      */
     public static Optional<String> normalise(String raw, boolean reverseBytes) {
         if (raw == null || raw.isEmpty()) {
+            logger.debug("UID rejected: empty");
             return Optional.empty();
         }
         String upper = raw.toUpperCase(Locale.ROOT);
         if (!HEX.matcher(upper).matches() || (upper.length() % 2) != 0) {
+            logger.debug("UID rejected: not even-length hex (length={})", upper.length());
             return Optional.empty();
         }
         String result = reverseBytes ? reverseBytes(upper) : upper;
         if (!CANONICAL.matcher(result).matches()) {
+            logger.debug("UID rejected: {} hex chars, expected 8..20", result.length());
             return Optional.empty();
         }
+        logger.trace("UID normalise: raw={}, reverseBytes={}, result={}", raw, reverseBytes, result);
         return Optional.of(result);
     }
 

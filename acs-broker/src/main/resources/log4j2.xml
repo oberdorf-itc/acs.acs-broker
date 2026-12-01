@@ -2,11 +2,18 @@
 <Configuration monitorInterval="30" status="warn">
   <Appenders>
     <Console name="Console" target="SYSTEM_OUT">
-      <PatternLayout pattern="%d{YYYY-MM-dd HH:mm:ss.SSS} %-5level %logger{36} - %msg%n"/>
+      <PatternLayout pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%t] %logger{36} - %msg%n"/>
     </Console>
   </Appenders>
 
   <Loggers>
+    <!--
+      Broker code (de.oberdorf_itc.acs.*). LOG_LEVEL_ACS lets you raise this to
+      debug/trace without third-party libraries (Paho, UnboundID, Prometheus)
+      flooding the log. Falls back to LOG_LEVEL when not set.
+    -->
+    <Logger name="de.oberdorf_itc.acs" level="${env:LOG_LEVEL_ACS:-${env:LOG_LEVEL:-info}}"/>
+
     <Root level="${env:LOG_LEVEL:-info}">
       <AppenderRef ref="Console"/>
     </Root>

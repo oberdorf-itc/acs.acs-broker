@@ -51,6 +51,21 @@ class ConfigLoaderTest {
         assertEquals(4, cfg.ldapConnectionPoolSize());
         assertEquals(5, cfg.ldapConnectTimeoutSeconds());
         assertEquals(10, cfg.ldapResponseTimeoutSeconds());
+        assertEquals(FeigSdkTrace.OFF, cfg.feigSdkTrace());
+        assertFalse(cfg.feigProtocolLog());
+    }
+
+    @Test
+    void feigSdkLoggingIsParsed() {
+        Map<String, String> env = minimal();
+        env.put("FEIG_SDK_TRACE", "feisp-communication, fedm-error");
+        env.put("FEIG_SDK_TRACE_PATH", "/tmp/feig-trace");
+        env.put("FEIG_PROTOCOL_LOG", "true");
+
+        BrokerConfig cfg = ConfigLoader.load(env);
+
+        assertEquals(new FeigSdkTrace(true, false, false, false, true, "/tmp/feig-trace"), cfg.feigSdkTrace());
+        assertTrue(cfg.feigProtocolLog());
     }
 
     @Test

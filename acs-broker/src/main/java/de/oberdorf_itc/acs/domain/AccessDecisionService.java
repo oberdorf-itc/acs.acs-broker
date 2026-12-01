@@ -7,6 +7,7 @@ import de.oberdorf_itc.acs.ldap.model.Owner;
 import de.oberdorf_itc.acs.ldap.model.Role;
 import de.oberdorf_itc.acs.ldap.model.Rule;
 import de.oberdorf_itc.acs.ldap.model.Transponder;
+import de.oberdorf_itc.acs.logging.LogSafe;
 import de.oberdorf_itc.acs.model.StatusEvent;
 import java.time.Clock;
 import java.time.ZonedDateTime;
@@ -49,6 +50,8 @@ public class AccessDecisionService {
 
     public AccessDecision decide(String readerIp, String transponderUid, byte[] cardBytes) {
         List<StatusEvent> warnings = new ArrayList<>();
+        logger.debug("Access decision started: reader={}, UID={}, card data={} bytes",
+                readerIp, transponderUid, cardBytes == null ? 0 : cardBytes.length);
 
         // ---- Step 1: input validation -----------------------------------
         if (readerIp == null || !IPV4.matcher(readerIp).matches()) {
@@ -70,20 +73,25 @@ public class AccessDecisionService {
             // ---- Step 2: entry point lookup -----------------------------
             Optional<EntryPoint> epOpt = ldap.findEntryPointByIp(readerIp);
             if (epOpt.isEmpty()) {
+                logger.debug("No entry point (ipHost + oitcACSEntryPointExtension) with ipHostNumber={}", readerIp);
                 warnings.add(warn("unknown-entry-point", "no entry point for IP " + readerIp));
                 return deny(ReasonCode.UNKNOWN_ENTRY_POINT, null,
                         transponderUid, card.userId(), null, null, warnings);
             }
             EntryPoint ep = epOpt.get();
             String location = ep.locationOrCn();
+            logger.debug("Entry point: dn={}, location={}, rule pairs={}", ep.dn(), location, ep.rulePairs());
 
             // ---- Step 3: transponder lookup ------------------------------
             Optional<Transponder> trOpt = ldap.findTransponderByUid(transponderUid);
             if (trOpt.isEmpty()) {
+                logger.debug("No transponder with oitcTransponderID={}", transponderUid);
                 return deny(ReasonCode.UNKNOWN_TRANSPONDER, location,
                         transponderUid, card.userId(), null, null, warnings);
             }
             Transponder tr = trOpt.get();
+            logger.debug("Transponder: dn={}, active={}, ownerDn={}, secret present={}",
+                    tr.dn(), tr.active(), tr.ownerDn(), tr.randomSecret().isPresent());
 
             // ---- Step 4: transponder active -----------------------------
             if (!tr.active()) {
@@ -113,9 +121,15 @@ public class AccessDecisionService {
                         transponderUid, card.userId(), tr.ownerDn(), null, warnings);
             }
             Owner owner = ownerOpt.get();
+            // cn and birthday are hash inputs: log presence only (v3-design §9).
+            logger.debug("Owner: dn={}, uids={}, displayName={}, roles={}, cn present={}, birthday present={}",
+                    owner.dn(), owner.uids(), owner.displayName(), owner.roleNames(),
+                    owner.cn() != null, owner.birthday() != null);
 
             // ---- Step 7: card user_id ∈ owner uids ----------------------
             if (!owner.uids().contains(card.userId())) {
+                logger.debug("Card user_id '{}' is not one of the owner's uids {}",
+                        LogSafe.printable(card.userId()), owner.uids());
                 return deny(ReasonCode.USER_ID_MISMATCH, location,
                         transponderUid, card.userId(), owner.dn(), owner.displayNameOrCn(), warnings);
             }
@@ -135,6 +149,7 @@ public class AccessDecisionService {
                     tr.transponderId(),
                     tr.randomSecret().reveal(),
                     card.hash());
+            logger.debug("Card hash verification: {}", hashOk ? "match" : "MISMATCH");
             if (!hashOk) {
                 return deny(ReasonCode.HASH_MISMATCH, location,
                         transponderUid, card.userId(), owner.dn(), owner.displayNameOrCn(), warnings);
@@ -170,9 +185,11 @@ public class AccessDecisionService {
             String roleName = rawPair.substring(0, sep);
             String ruleName = rawPair.substring(sep + 1);
             if (!containsIgnoreCase(owner.roleNames(), roleName)) {
+                logger.trace("Rule pair {}: owner does not have role '{}', skipping", rawPair, roleName);
                 continue;
             }
             hadCandidate = true;
+            logger.debug("Rule pair {}: owner has role '{}', evaluating rule '{}'", rawPair, roleName, ruleName);
 
             Optional<Rule> ruleOpt;
             try {
@@ -199,6 +216,8 @@ public class AccessDecisionService {
             }
 
             RuleEvaluator.Result result = ruleEvaluator.evaluate(ruleOpt.get());
+            logger.debug("Rule '{}' {} (role found={}, warnings={})",
+                    ruleName, result.passed() ? "passed" : "failed", roleOpt.isPresent(), result.warnings());
             if (!result.warnings().isEmpty()) {
                 for (String w : result.warnings()) {
                     warnings.add(warn("rule-warning", w));
@@ -209,6 +228,8 @@ public class AccessDecisionService {
                         .map(Role::sendMailNotification)
                         .map(v -> v)
                         .orElse(notificationDefault);
+                logger.debug("Decision GRANTED via {}: UID={}, user_id={}, notification={}",
+                        rawPair, tr.transponderId(), LogSafe.printable(card.userId()), notify);
                 return new AccessDecision(
                         true,
                         ReasonCode.GRANTED,
@@ -222,12 +243,18 @@ public class AccessDecisionService {
             }
         }
         ReasonCode code = hadCandidate ? ReasonCode.RULE_LIMITATION : ReasonCode.NO_MATCHING_ROLE;
+        if (!hadCandidate) {
+            logger.debug("None of the owner's roles {} appears in the entry point rule pairs {}",
+                    owner.roleNames(), ep.rulePairs());
+        }
         return deny(code, location, tr.transponderId(), card.userId(),
                 owner.dn(), owner.displayNameOrCn(), warnings);
     }
 
     private AccessDecision deny(ReasonCode reason, String location, String uid, String userId,
                                 String userDn, String displayName, List<StatusEvent> warnings) {
+        logger.debug("Decision DENIED: reason={}, UID={}, location={}, warnings={}",
+                reason, uid, location, warnings.size());
         return new AccessDecision(
                 false,
                 reason,

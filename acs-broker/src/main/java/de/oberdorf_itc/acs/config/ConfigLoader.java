@@ -55,6 +55,11 @@ public final class ConfigLoader {
                 src.booleanOr("FEIG_UID_REVERSE_BYTES", true),
                 src.intOr("FEIG_KEEPALIVE_TIMEOUT_SECONDS", 120),
                 src.intOr("FEIG_KEEPALIVE_SUMMARY_INTERVAL_SECONDS", 300),
+                FeigSdkTrace.parse(
+                        src.stringOr("FEIG_SDK_TRACE", null),
+                        src.stringOr("FEIG_SDK_TRACE_PATH", null),
+                        token -> logger.warn("FEIG_SDK_TRACE: ignoring unknown option '{}'", token)),
+                src.booleanOr("FEIG_PROTOCOL_LOG", false),
 
                 src.stringOr("MQTT_SERVER", "localhost"),
                 src.intOr("MQTT_PORT", 1883),

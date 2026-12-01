@@ -99,3 +99,5 @@ AcsBroker (main)
 | `LDAP_BASEDN_*` / `LDAP_FILTER_*` | see code | Search bases and filter templates for entry points, transponders, users, roles, rules |
 | `PROMETHEUS_LISTENER_ADDR` / `PROMETHEUS_LISTENER_PORT` | `0.0.0.0` / `8080` | Metrics endpoint |
 | `TZ` | `UTC` | Timezone label in `service_info` metric |
+| `LOG_LEVEL` / `LOG_LEVEL_ACS` | `info` / `LOG_LEVEL` | Root log level / level for `de.oberdorf_itc.acs.*` only |
+| `FEIG_SDK_TRACE` / `FEIG_SDK_TRACE_PATH` / `FEIG_PROTOCOL_LOG` | off / stdout / `false` | FEIG SDK internal trace and protocol log (debugging only) |

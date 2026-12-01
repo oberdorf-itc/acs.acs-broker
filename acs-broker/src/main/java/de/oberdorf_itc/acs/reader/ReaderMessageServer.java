@@ -103,6 +103,7 @@ public final class ReaderMessageServer implements AutoCloseable {
                 named("acs-reader"),
                 new ThreadPoolExecutor.CallerRunsPolicy());
         pool.allowCoreThreadTimeOut(false);
+        logger.debug("Reader worker pool: core={}, max={}, queue=256, rejection=caller-runs", core, max);
         return pool;
     }
 

@@ -262,6 +262,8 @@ JSON:
 | `FEIG_BRM_QUEUE_MAX` | `255` | `brm().setQueueMaxItemCount` |
 | `FEIG_UID_REVERSE_BYTES` | `true` (provisional, legacy) | verify on hardware (O1) |
 | `FEIG_KEEPALIVE_TIMEOUT_SECONDS` | `120` | must exceed the reader keep-alive interval (CFG41) |
+| `FEIG_SDK_TRACE` / `FEIG_SDK_TRACE_PATH` | off / stdout | `TraceLogManager.setParameter` before the first `ReaderModule`; tokens `feisp-communication`, `feisp-manager`, `feisp-error`, `fedm-trace`, `fedm-error`, `all`. Debug only. |
+| `FEIG_PROTOCOL_LOG` | `false` | `ReaderModule.log()` queue logger, drained to SLF4J logger `de.oberdorf_itc.acs.reader.FeigProtocol` (INFO). Debug only. |
 | `MQTT_SERVER` / `MQTT_PORT` | `localhost` / `1883` | |
 | `MQTT_TLS`, `MQTT_CACERT_FILE`, `MQTT_TLS_INSECURE` | `false`, system, `false` | insecure = hostname verification off (+ WARN log); never global `SSLContext.setDefault` |
 | `MQTT_CLIENT_ID`, `MQTT_USERNAME`, `MQTT_PASSWORD[_FILE]` | – | |
@@ -273,7 +275,8 @@ JSON:
 | `ACS_NOTIFICATION_DEFAULT` | `true` | D8 (legacy `SMTP_SEND_MAIL_BY_DEFAULT`) |
 | `PROMETHEUS_LISTENER_ADDR` / `_PORT` | `0.0.0.0` / `8080` | |
 | `TZ` | `UTC` | used for rule evaluation and timestamps; production `Europe/Berlin` |
-| `LOG_LEVEL` | `info` | `log4j2.xml`: `${env:LOG_LEVEL:-info}` |
+| `LOG_LEVEL` | `info` | `log4j2.xml`: `${env:LOG_LEVEL:-info}` (root logger) |
+| `LOG_LEVEL_ACS` | `LOG_LEVEL` | `log4j2.xml`: logger `de.oberdorf_itc.acs`, `${env:LOG_LEVEL_ACS:-${env:LOG_LEVEL:-info}}` |
 
 Removed:
 

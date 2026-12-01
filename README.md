@@ -225,6 +225,9 @@ Column meanings:
 | `FEIG_UID_REVERSE_BYTES` | no | `true` | Reverses the byte order of the UID from `iddToHexString()` before canonicalisation. Provisional default, see design O1. |
 | `FEIG_KEEPALIVE_TIMEOUT_SECONDS` | no | `120` | After this many seconds without a keep-alive the watchdog emits an `error` StatusEvent. Must exceed the reader's CFG41 interval. |
 | `FEIG_KEEPALIVE_SUMMARY_INTERVAL_SECONDS` | no | `300` | How often the watchdog emits a `reader-heartbeat` info StatusEvent per reader, carrying the count of keep-alives received since the last report. Prevents the status topic from being flooded when the reader cycles its TCP connection on every keep-alive (design O7). |
+| `FEIG_SDK_TRACE` | no | – (off) | Enables the FEIG SDK's internal trace (`TraceLogManager`). Comma-separated list of `feisp-communication` (raw protocol frames), `feisp-manager` (connection/listener handling), `feisp-error`, `fedm-trace` (SDK calls), `fedm-error`; `all` enables everything. Written by the native library directly to stdout, not through log4j. Debugging only — affects performance. |
+| `FEIG_SDK_TRACE_PATH` | no | – (stdout) | Write the SDK trace to this path instead of stdout (`TraceLogParameter.setLogToFile`). |
+| `FEIG_PROTOCOL_LOG` | no | `false` | Enables the SDK protocol log (`ReaderModule.log()`, all frames exchanged with the reader). Entries are forwarded to the logger `de.oberdorf_itc.acs.reader.FeigProtocol` at INFO. Debugging only. |
 
 ### MQTT publisher
 
@@ -281,8 +284,34 @@ Column meanings:
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
 | `TZ` | no | `UTC` | Timezone for timestamps and rule evaluation. Production uses `Europe/Berlin`. |
-| `LOG_LEVEL` | no | `info` | Log level for the root logger (`log4j2.xml` reads `${env:LOG_LEVEL:-info}`). Accepts `trace`, `debug`, `info`, `warn`, `error`. |
+| `LOG_LEVEL` | no | `info` | Log level for the root logger (`log4j2.xml` reads `${env:LOG_LEVEL:-info}`), i.e. for third-party libraries and — unless `LOG_LEVEL_ACS` is set — for the broker itself. Accepts `trace`, `debug`, `info`, `warn`, `error`. |
+| `LOG_LEVEL_ACS` | no | value of `LOG_LEVEL` | Log level for the broker's own code (`de.oberdorf_itc.acs.*`). Use e.g. `LOG_LEVEL_ACS=trace` to debug the broker without Paho/UnboundID debug output. |
 | `TMPDIR` | no | `/tmp` (falls back to the JVM `java.io.tmpdir`) | Directory used by the MQTT persistence layer for in-flight messages. |
+
+## Troubleshooting with debug / trace logging
+
+Raise the broker's own log level without enabling third-party debug output:
+
+```bash
+LOG_LEVEL_ACS=debug   # one summary line per reader notification, decision steps, LDAP searches
+LOG_LEVEL_ACS=trace   # additionally: every FEIG event, BRM item details, rule evaluation, LDAP entries, MQTT payloads
+```
+
+What to look for when transponders are read but nothing arrives:
+
+| Log line (logger) | Meaning |
+| --- | --- |
+| `Reader connected: <ip>:<port>` / `Reader disconnected: <ip>` (`FeigSdkReaderAdapter`, DEBUG) | TCP connections of the reader. Missing → the reader does not reach `FEIG_LISTENER_ADDR:PORT`. |
+| `onNewRequest: reader=<ip>, queued events=…` / `onNewRequest done: …` (DEBUG) | A notification was received and drained, with counts of dispatched / dropped / invalid items. |
+| `Ignoring unsupported FEIG event type …` (WARN) | The reader sends a notification type the broker does not handle (e.g. `TagEvent`/0x2B instead of `BrmEvent`/0x22). |
+| `Dropping transponder event with UID=…: no reader IP known` (WARN) | The notification arrived without a known connection (see `FEIG_SDK_TRACE=feisp-manager`). |
+| `BrmItem … without valid data blocks` (DEBUG) | Reader config CFG11 does not include the data blocks. |
+| `Card data rejected: …` (`CardData`, DEBUG) | Card payload is not `<user_id>,<md5>`. |
+| `Decision DENIED: reason=…` (`AccessDecisionService`, DEBUG) | Final reason; the preceding DEBUG lines show which LDAP lookup failed. |
+
+For the wire level, enable `FEIG_PROTOCOL_LOG=true` and/or `FEIG_SDK_TRACE=feisp-communication,feisp-manager`.
+
+Secrets, hash inputs (owner `cn`, birthday, transponder secret) and card hashes are never logged at any level (design §9); LDAP attributes of that kind are shown as `<masked>`.
 
 ## Manual end-to-end test
 

@@ -3,6 +3,7 @@ package de.oberdorf_itc.acs.reader;
 import de.oberdorf_itc.acs.config.BrokerConfig;
 import de.oberdorf_itc.acs.domain.AccessDecision;
 import de.oberdorf_itc.acs.domain.AccessDecisionService;
+import de.oberdorf_itc.acs.logging.LogSafe;
 import de.oberdorf_itc.acs.metrics.BrokerMetrics;
 import de.oberdorf_itc.acs.model.AccessEvent;
 import de.oberdorf_itc.acs.model.StatusEvent;
@@ -67,34 +68,46 @@ public final class MessageHandler implements ReaderEventSink {
         // topic (open item O7 in v3-design). Instead, the watchdog registers
         // the reader silently and emits a rate-limited reader-heartbeat
         // summary on its tick.
+        logger.trace("onConnect({})", readerIp);
         watchdog.onConnect(readerIp);
     }
 
     @Override
     public void onDisconnect(String readerIp) {
+        logger.trace("onDisconnect({})", readerIp);
         watchdog.onDisconnect(readerIp);
     }
 
     @Override
     public void onKeepAlive(String readerIp) {
+        logger.trace("onKeepAlive({})", readerIp);
         watchdog.onKeepAlive(readerIp);
     }
 
     @Override
     public void onTransponder(String readerIp, String rawUid, byte[] cardData) {
+        long started = System.nanoTime();
+        logger.debug("Transponder event received: reader={}, rawUID={}, data={} bytes",
+                readerIp, rawUid, cardData == null ? 0 : cardData.length);
         Optional<String> uidOpt = UidNormaliser.normalise(rawUid, config.feigUidReverseBytes());
         if (uidOpt.isEmpty()) {
+            logger.warn("Reader {} delivered invalid UID '{}' (reverseBytes={}); access denied",
+                    readerIp, rawUid, config.feigUidReverseBytes());
             safePublishStatus(readerIp,
                     warn("invalid-uid", "reader " + readerIp + " delivered a UID outside the canonical hex form"));
             metrics.acsAccessDenied().labelValues(readerIp).inc();
             return;
         }
 
+        logger.debug("UID normalised: {} -> {} (reverseBytes={})",
+                rawUid, uidOpt.get(), config.feigUidReverseBytes());
+
         AccessDecision decision;
         try {
             decision = decisionService.decide(readerIp, uidOpt.get(), cardData);
         } catch (RuntimeException e) {
             logger.error("Unexpected error in access decision pipeline: {}", e.getMessage());
+            logger.debug("Stack trace of access decision failure", e);
             safePublishStatus(readerIp,
                     error("internal-error", "access decision failed: " + e.getMessage()));
             metrics.acsAccessDenied().labelValues(readerIp).inc();
@@ -110,6 +123,11 @@ public final class MessageHandler implements ReaderEventSink {
         } else {
             metrics.acsAccessDenied().labelValues(readerIp).inc();
         }
+        logger.debug("Access {} for UID={} at reader {} (reason={}, user_id={}, location={}, notification={}, "
+                        + "status events={}, took {} ms)",
+                decision.granted() ? "GRANTED" : "DENIED", uidOpt.get(), readerIp, decision.reasonCode(),
+                LogSafe.printable(decision.userId()), decision.entryPointLocation(), decision.notification(),
+                decision.statusEvents().size(), (System.nanoTime() - started) / 1_000_000);
     }
 
     // ---- internals --------------------------------------------------------

@@ -59,11 +59,14 @@ public final class KeepAliveWatchdog {
      *  reader had previously been in the timed-out state. */
     public void onKeepAlive(String readerIp) {
         Instant now = Instant.now(clock);
-        lastSeen.put(readerIp, now);
-        counters.computeIfAbsent(readerIp, k -> new AtomicLong()).incrementAndGet();
+        Instant previous = lastSeen.put(readerIp, now);
+        long count = counters.computeIfAbsent(readerIp, k -> new AtomicLong()).incrementAndGet();
         lastSummaryAt.putIfAbsent(readerIp, now);
+        logger.debug("Keep-alive from {} (#{} since last summary, {}s since previous)", readerIp, count,
+                previous == null ? "-" : Duration.between(previous, now).toSeconds());
         Boolean wasTimedOut = timedOut.put(readerIp, Boolean.FALSE);
         if (Boolean.TRUE.equals(wasTimedOut)) {
+            logger.info("Reader {} keep-alive restored", readerIp);
             publisher.accept(readerIp, event(StatusEvent.SEVERITY_INFO,
                     "keepalive-restored", "reader " + readerIp + " keep-alive resumed"));
         }
@@ -72,7 +75,9 @@ public final class KeepAliveWatchdog {
     /** Registers a reader. Idempotent; safe to call on every TCP connect. */
     public void onConnect(String readerIp) {
         Instant now = Instant.now(clock);
-        lastSeen.putIfAbsent(readerIp, now);
+        if (lastSeen.putIfAbsent(readerIp, now) == null) {
+            logger.debug("Watchdog now monitoring reader {}", readerIp);
+        }
         timedOut.putIfAbsent(readerIp, Boolean.FALSE);
         lastSummaryAt.putIfAbsent(readerIp, now);
     }
@@ -95,7 +100,10 @@ public final class KeepAliveWatchdog {
             String ip = e.getKey();
             Instant last = e.getValue();
             boolean currentlyTimedOut = Boolean.TRUE.equals(timedOut.get(ip));
-            boolean overdue = Duration.between(last, now).compareTo(timeout) > 0;
+            Duration silence = Duration.between(last, now);
+            boolean overdue = silence.compareTo(timeout) > 0;
+            logger.trace("Watchdog tick: reader {} silent for {}s (timeout {}s, timedOut={})",
+                    ip, silence.toSeconds(), timeout.toSeconds(), currentlyTimedOut);
             if (overdue && !currentlyTimedOut) {
                 timedOut.put(ip, Boolean.TRUE);
                 publisher.accept(ip, event(StatusEvent.SEVERITY_ERROR,
@@ -123,6 +131,7 @@ public final class KeepAliveWatchdog {
             return;
         }
         long seconds = Duration.between(lastReport, now).toSeconds();
+        logger.debug("Reader {} heartbeat summary: {} keep-alive(s) in {}s", ip, count, seconds);
         publisher.accept(ip, event(StatusEvent.SEVERITY_INFO,
                 "reader-heartbeat",
                 "reader " + ip + " sent " + count + " keep-alive"

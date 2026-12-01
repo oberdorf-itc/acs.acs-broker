@@ -1,5 +1,6 @@
 package de.oberdorf_itc.acs.ldap;
 
+import com.unboundid.ldap.sdk.Attribute;
 import com.unboundid.ldap.sdk.DN;
 import com.unboundid.ldap.sdk.Filter;
 import com.unboundid.ldap.sdk.LDAPConnection;
@@ -29,6 +30,8 @@ import java.security.cert.CertificateFactory;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.StringJoiner;
 import javax.net.SocketFactory;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManagerFactory;
@@ -68,6 +71,16 @@ public class LdapService implements AutoCloseable {
             "oitcACSLimitationWeekNumberDivisor",
             "oitcACSLimitationWeekNumberOffset"
     };
+
+    /**
+     * Attributes whose values never appear in logs: secrets and hash inputs
+     * (v3-design §9). The owner's {@code cn} is a hash input as well, so the
+     * owner lookup masks it in addition.
+     */
+    private static final Set<String> MASKED_ATTRS = Set.of(
+            "oitcacstransponderrandomsecret", "oitcbirthday");
+    private static final Set<String> MASKED_OWNER_ATTRS = Set.of(
+            "oitcacstransponderrandomsecret", "oitcbirthday", "cn");
 
     private final LDAPConnectionPool pool;
     private final BrokerConfig config;
@@ -115,7 +128,7 @@ public class LdapService implements AutoCloseable {
                 Filter.createEqualityFilter("objectClass", "ipHost"),
                 Filter.createEqualityFilter("objectClass", "oitcACSEntryPointExtension"),
                 Filter.createEqualityFilter("ipHostNumber", ipHostNumber));
-        return exactlyOne(config.ldapBaseDnEntryPoints(), SearchScope.SUB, f, ENTRY_POINT_ATTRS)
+        return exactlyOne(config.ldapBaseDnEntryPoints(), SearchScope.SUB, f, ENTRY_POINT_ATTRS, MASKED_ATTRS)
                 .map(e -> new EntryPoint(
                         e.getDN(),
                         e.getAttributeValue("cn"),
@@ -128,7 +141,7 @@ public class LdapService implements AutoCloseable {
                 Filter.createEqualityFilter("objectClass", "oitcTransponder"),
                 Filter.createEqualityFilter("objectClass", "oitcACSTransponderExtension"),
                 Filter.createEqualityFilter("oitcTransponderID", transponderId));
-        return exactlyOne(config.ldapBaseDnTransponders(), SearchScope.SUB, f, TRANSPONDER_ATTRS)
+        return exactlyOne(config.ldapBaseDnTransponders(), SearchScope.SUB, f, TRANSPONDER_ATTRS, MASKED_ATTRS)
                 .map(e -> new Transponder(
                         e.getDN(),
                         e.getAttributeValue("oitcTransponderID"),
@@ -145,11 +158,12 @@ public class LdapService implements AutoCloseable {
             throw new LdapException("Malformed owner DN: " + ownerDn, e);
         }
         if (!usersBaseDn.isAncestorOf(parsed, false)) {
+            logger.debug("Owner DN {} is not below LDAP_BASEDN_USERS {}", ownerDn, usersBaseDn);
             throw new LdapException("Owner DN is not below LDAP_BASEDN_USERS: " + ownerDn);
         }
 
         Filter f = Filter.createEqualityFilter("objectClass", "inetOrgPerson");
-        return exactlyOne(parsed.toNormalizedString(), SearchScope.BASE, f, OWNER_ATTRS)
+        return exactlyOne(parsed.toNormalizedString(), SearchScope.BASE, f, OWNER_ATTRS, MASKED_OWNER_ATTRS)
                 .map(e -> new Owner(
                         e.getDN(),
                         asList(e.getAttributeValues("uid")),
@@ -163,7 +177,7 @@ public class LdapService implements AutoCloseable {
         Filter f = Filter.createANDFilter(
                 Filter.createEqualityFilter("objectClass", "oitcACSRoleExtension"),
                 Filter.createEqualityFilter("cn", roleCn));
-        return exactlyOne(config.ldapBaseDnAccessRoles(), SearchScope.SUB, f, ROLE_ATTRS)
+        return exactlyOne(config.ldapBaseDnAccessRoles(), SearchScope.SUB, f, ROLE_ATTRS, MASKED_ATTRS)
                 .map(e -> new Role(
                         e.getDN(),
                         e.getAttributeValue("cn"),
@@ -174,7 +188,7 @@ public class LdapService implements AutoCloseable {
         Filter f = Filter.createANDFilter(
                 Filter.createEqualityFilter("objectClass", "oitcACSAccessLimitation"),
                 Filter.createEqualityFilter("cn", ruleCn));
-        return exactlyOne(config.ldapBaseDnAccessRules(), SearchScope.SUB, f, RULE_ATTRS)
+        return exactlyOne(config.ldapBaseDnAccessRules(), SearchScope.SUB, f, RULE_ATTRS, MASKED_ATTRS)
                 .map(e -> new Rule(
                         e.getDN(),
                         e.getAttributeValue("cn"),
@@ -190,13 +204,23 @@ public class LdapService implements AutoCloseable {
         pool.close();
     }
 
-    private Optional<SearchResultEntry> exactlyOne(String baseDn, SearchScope scope, Filter f, String[] attrs) {
+    private Optional<SearchResultEntry> exactlyOne(String baseDn, SearchScope scope, Filter f, String[] attrs,
+                                                   Set<String> maskedAttrs) {
+        long started = System.nanoTime();
         try {
             SearchRequest req = new SearchRequest(baseDn, scope, f, attrs);
             req.setSizeLimit(2);
             req.setTimeLimitSeconds(config.ldapResponseTimeoutSeconds());
             SearchResult result = pool.search(req);
             int count = result.getEntryCount();
+            logger.debug("LDAP search base={} scope={} filter={} -> {} entr{} ({} ms)",
+                    baseDn, scope.getName(), f, count, count == 1 ? "y" : "ies",
+                    (System.nanoTime() - started) / 1_000_000);
+            if (logger.isTraceEnabled()) {
+                for (SearchResultEntry e : result.getSearchEntries()) {
+                    logger.trace("LDAP entry {}: {}", e.getDN(), describe(e, maskedAttrs));
+                }
+            }
             if (count == 0) {
                 return Optional.empty();
             }
@@ -209,10 +233,26 @@ public class LdapService implements AutoCloseable {
         } catch (LDAPSearchException e) {
             // "no such object" (32) means the base DN is empty — treat as not found.
             if (e.getResultCode().intValue() == 32) {
+                logger.debug("LDAP search base={} filter={}: base DN does not exist (noSuchObject) -> not found",
+                        baseDn, f);
                 return Optional.empty();
             }
+            logger.debug("LDAP search base={} filter={} failed: {} ({})",
+                    baseDn, f, e.getResultCode(), e.getDiagnosticMessage());
             throw new LdapException("LDAP search failed: " + e.getDiagnosticMessage(), e);
         }
+    }
+
+    /** Renders an entry's attributes for TRACE logging, masking secrets and hash inputs. */
+    private static String describe(SearchResultEntry e, Set<String> maskedAttrs) {
+        StringJoiner sj = new StringJoiner(", ", "{", "}");
+        for (Attribute a : e.getAttributes()) {
+            String value = maskedAttrs.contains(a.getBaseName().toLowerCase(java.util.Locale.ROOT))
+                    ? "<masked>"
+                    : String.join("|", a.getValues());
+            sj.add(a.getName() + "=" + value);
+        }
+        return sj.toString();
     }
 
     private static List<String> asList(String[] values) {

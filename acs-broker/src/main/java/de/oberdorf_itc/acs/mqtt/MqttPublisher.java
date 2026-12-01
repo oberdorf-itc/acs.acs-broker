@@ -164,7 +164,9 @@ public class MqttPublisher {
         msg.setRetained(config.mqttRetain());
         mqttClient.publish(topic, msg);
         metrics.mqttMessagesSent().inc();
-        logger.debug("Published message to topic {}", topic);
+        logger.debug("Published message to topic {} (qos={}, retain={}, {} bytes)",
+                topic, msg.getQos(), msg.isRetained(), msg.getPayload().length);
+        logger.trace("Payload for {}: {}", topic, jsonPayload);
     }
 
     private static SSLContext buildSslContext(String cacertPath) throws GeneralSecurityException, IOException {
