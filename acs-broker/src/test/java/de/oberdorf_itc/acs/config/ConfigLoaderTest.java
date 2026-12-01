@@ -37,6 +37,7 @@ class ConfigLoaderTest {
         assertTrue(cfg.feigTcpKeepalive());
         assertEquals(255, cfg.feigBrmQueueMax());
         assertEquals(120, cfg.feigKeepaliveTimeoutSeconds());
+        assertEquals(300, cfg.feigKeepaliveSummaryIntervalSeconds());
         assertEquals("localhost", cfg.mqttServer());
         assertEquals(1883, cfg.mqttPort());
         assertFalse(cfg.mqttTls());

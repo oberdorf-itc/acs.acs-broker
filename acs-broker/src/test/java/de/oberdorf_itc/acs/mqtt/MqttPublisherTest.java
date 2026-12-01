@@ -1,7 +1,9 @@
 package de.oberdorf_itc.acs.mqtt;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -33,7 +35,7 @@ class MqttPublisherTest {
     @BeforeEach
     void setUp() throws Exception {
         config = new BrokerConfig(
-                "0.0.0.0", 10005, true, true, 255, true, 120,
+                "0.0.0.0", 10005, true, true, 255, true, 120, 300,
                 "mqtt.example.com", 1883, false, null, false,
                 "test-client", null, Secret.of(null), 1, false, "oitc-acs",
                 "localhost", 389, false, null,
@@ -113,6 +115,52 @@ class MqttPublisherTest {
         assertEquals(1.0,
                 metrics.readerNotificationEvents().labelValues("10.0.0.5").get(),
                 1e-9);
+    }
+
+    @Test
+    void publishBrokerStatusUsesGeneralTopicWithoutIpValidation() throws Exception {
+        StatusEvent event = new StatusEvent(
+                "2026-12-01T10:00:00Z", StatusEvent.SEVERITY_INFO,
+                "broker-started", "ACS Broker v3.0.0 started");
+
+        publisher.publishBrokerStatus(event);
+
+        verify(mqttClient).publish(eq("oitc-acs/general/status"), any(MqttMessage.class));
+    }
+
+    @Test
+    void setLastWillRegistersWillOnConnect() throws Exception {
+        // Build a fresh publisher so we can observe the connect() call.
+        IMqttClient freshClient = Mockito.mock(IMqttClient.class);
+        when(freshClient.isConnected()).thenReturn(true);
+        MqttPublisher fresh = new MqttPublisher(config, metrics, url -> freshClient);
+        StatusEvent will = new StatusEvent(
+                "", StatusEvent.SEVERITY_ERROR,
+                "broker-died", "ACS Broker v3.0.0 lost MQTT connection (last will)");
+        fresh.setLastWill(will);
+
+        fresh.connect();
+
+        ArgumentCaptor<org.eclipse.paho.client.mqttv3.MqttConnectOptions> opts =
+                ArgumentCaptor.forClass(org.eclipse.paho.client.mqttv3.MqttConnectOptions.class);
+        verify(freshClient).connect(opts.capture());
+        assertEquals("oitc-acs/general/status", opts.getValue().getWillDestination());
+        String payload = new String(opts.getValue().getWillMessage().getPayload(),
+                java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(payload.contains("\"timestamp\":\"\""), payload);
+        assertTrue(payload.contains("\"status\":\"broker-died\""), payload);
+        assertTrue(payload.contains("\"severity\":\"error\""), payload);
+        assertEquals(1, opts.getValue().getWillMessage().getQos());
+    }
+
+    @Test
+    void connectWithoutSetLastWillRegistersNoWill() throws Exception {
+        // sanity: the publisher built in setUp() has no will, so its connect
+        // should have gone through without setWill() being invoked.
+        ArgumentCaptor<org.eclipse.paho.client.mqttv3.MqttConnectOptions> opts =
+                ArgumentCaptor.forClass(org.eclipse.paho.client.mqttv3.MqttConnectOptions.class);
+        verify(mqttClient).connect(opts.capture());
+        assertNull(opts.getValue().getWillDestination());
     }
 
     @Test

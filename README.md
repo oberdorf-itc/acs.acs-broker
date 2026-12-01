@@ -174,7 +174,8 @@ docker run --rm \
 | Topic                                               | Payload                     |
 | --------------------------------------------------- | --------------------------- |
 | `{PREFIX}/entrypoints/{readerIp}/access`            | `AccessEvent` (granted/denied) |
-| `{PREFIX}/entrypoints/{readerIp}/status`            | `StatusEvent` (info/warning/error) |
+| `{PREFIX}/entrypoints/{readerIp}/status`            | `StatusEvent` (info/warning/error) per reader |
+| `{PREFIX}/general/status`                           | `StatusEvent` for broker-wide lifecycle events (`broker-started`, `broker-stopped`) |
 
 The reader IP is validated as IPv4 before being used in a topic so it can
 never contain MQTT wildcards or path separators. See
@@ -223,6 +224,7 @@ Column meanings:
 | `FEIG_BRM_QUEUE_MAX` | no | `255` | Maximum BRM queue depth inside the SDK (`brm().setQueueMaxItemCount`). |
 | `FEIG_UID_REVERSE_BYTES` | no | `true` | Reverses the byte order of the UID from `iddToHexString()` before canonicalisation. Provisional default, see design O1. |
 | `FEIG_KEEPALIVE_TIMEOUT_SECONDS` | no | `120` | After this many seconds without a keep-alive the watchdog emits an `error` StatusEvent. Must exceed the reader's CFG41 interval. |
+| `FEIG_KEEPALIVE_SUMMARY_INTERVAL_SECONDS` | no | `300` | How often the watchdog emits a `reader-heartbeat` info StatusEvent per reader, carrying the count of keep-alives received since the last report. Prevents the status topic from being flooded when the reader cycles its TCP connection on every keep-alive (design O7). |
 
 ### MQTT publisher
 

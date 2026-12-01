@@ -8,19 +8,28 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
  * Tracks the last keep-alive time per reader IP and emits
- * {@link StatusEvent}s on transitions (v3-design §7).
+ * {@link StatusEvent}s on edges plus a rate-limited heartbeat summary
+ * (v3-design §7 + open item O7).
  *
- * <p>To avoid topic flooding (open item O7) only edge events are published:
- * the first keep-alive after a reader comes online emits nothing (the connect
- * event already covered it), subsequent keep-alives update state silently,
- * and the switch across the {@code FEIG_KEEPALIVE_TIMEOUT_SECONDS} threshold
- * emits exactly one {@code error}/{@code info} pair.</p>
+ * <p>The FEIG CPR50.10 opens a fresh TCP connection for every keep-alive, so
+ * raw connect/disconnect events would flood the MQTT bus. The watchdog
+ * therefore:</p>
+ * <ul>
+ *   <li>treats disconnects as routine — monitoring continues across them;</li>
+ *   <li>emits a single {@code info reader-heartbeat} event per reader every
+ *       {@code FEIG_KEEPALIVE_SUMMARY_INTERVAL_SECONDS} with the number of
+ *       keep-alives received since the last report;</li>
+ *   <li>still emits {@code error keepalive-timeout} on the first tick where a
+ *       reader has been silent longer than the configured threshold, and
+ *       {@code info keepalive-restored} when the stream resumes.</li>
+ * </ul>
  */
 public final class KeepAliveWatchdog {
 
@@ -28,23 +37,31 @@ public final class KeepAliveWatchdog {
 
     private final Clock clock;
     private final Duration timeout;
+    private final Duration summaryInterval;
     private final BiConsumer<String, StatusEvent> publisher;
 
     private final Map<String, Instant> lastSeen = new ConcurrentHashMap<>();
     private final Map<String, Boolean> timedOut = new ConcurrentHashMap<>();
+    private final Map<String, AtomicLong> counters = new ConcurrentHashMap<>();
+    private final Map<String, Instant> lastSummaryAt = new ConcurrentHashMap<>();
 
-    public KeepAliveWatchdog(Clock clock, Duration timeout,
+    public KeepAliveWatchdog(Clock clock,
+                             Duration timeout,
+                             Duration summaryInterval,
                              BiConsumer<String, StatusEvent> publisher) {
         this.clock = clock;
         this.timeout = timeout;
+        this.summaryInterval = summaryInterval;
         this.publisher = publisher;
     }
 
-    /** Record a keep-alive for the given reader IP. Emits a restore event if
-     *  the reader had previously timed out. */
+    /** Counts a keep-alive from the reader. Emits a restore event if the
+     *  reader had previously been in the timed-out state. */
     public void onKeepAlive(String readerIp) {
         Instant now = Instant.now(clock);
         lastSeen.put(readerIp, now);
+        counters.computeIfAbsent(readerIp, k -> new AtomicLong()).incrementAndGet();
+        lastSummaryAt.putIfAbsent(readerIp, now);
         Boolean wasTimedOut = timedOut.put(readerIp, Boolean.FALSE);
         if (Boolean.TRUE.equals(wasTimedOut)) {
             publisher.accept(readerIp, event(StatusEvent.SEVERITY_INFO,
@@ -52,23 +69,26 @@ public final class KeepAliveWatchdog {
         }
     }
 
-    /** Start tracking a reader when it connects. */
+    /** Registers a reader. Idempotent; safe to call on every TCP connect. */
     public void onConnect(String readerIp) {
-        lastSeen.put(readerIp, Instant.now(clock));
+        Instant now = Instant.now(clock);
+        lastSeen.putIfAbsent(readerIp, now);
         timedOut.putIfAbsent(readerIp, Boolean.FALSE);
-    }
-
-    /** Stop tracking a reader when it disconnects. */
-    public void onDisconnect(String readerIp) {
-        lastSeen.remove(readerIp);
-        timedOut.remove(readerIp);
+        lastSummaryAt.putIfAbsent(readerIp, now);
     }
 
     /**
-     * Runs the watchdog check. Intended to be scheduled by the caller; each
-     * reader whose last keep-alive is older than {@link #timeout} causes
-     * exactly one {@code error} StatusEvent while in the timed-out state.
+     * Routine TCP disconnect — no-op. The CPR50 cycles the TCP socket per
+     * keep-alive; wiping tracking state on every disconnect would lose the
+     * {@link #timedOut} flag and the heartbeat counter, so we rely on
+     * {@link #tick()} to detect real reader loss via the timeout threshold.
      */
+    public void onDisconnect(String readerIp) {
+        // intentionally empty
+    }
+
+    /** Runs the watchdog check and the heartbeat summary. Intended to be
+     *  scheduled by the caller. */
     public void tick() {
         Instant now = Instant.now(clock);
         for (Map.Entry<String, Instant> e : lastSeen.entrySet()) {
@@ -83,7 +103,30 @@ public final class KeepAliveWatchdog {
                         "no keep-alive from reader " + ip + " for " + timeout.toSeconds() + "s"));
                 logger.warn("Reader {} keep-alive timeout ({}s)", ip, timeout.toSeconds());
             }
+            maybeEmitSummary(ip, now);
         }
+    }
+
+    private void maybeEmitSummary(String ip, Instant now) {
+        Instant lastReport = lastSummaryAt.get(ip);
+        if (lastReport == null) {
+            lastSummaryAt.put(ip, now);
+            return;
+        }
+        if (Duration.between(lastReport, now).compareTo(summaryInterval) < 0) {
+            return;
+        }
+        AtomicLong counter = counters.get(ip);
+        long count = counter == null ? 0L : counter.getAndSet(0L);
+        lastSummaryAt.put(ip, now);
+        if (count <= 0L) {
+            return;
+        }
+        long seconds = Duration.between(lastReport, now).toSeconds();
+        publisher.accept(ip, event(StatusEvent.SEVERITY_INFO,
+                "reader-heartbeat",
+                "reader " + ip + " sent " + count + " keep-alive"
+                        + (count == 1L ? "" : "s") + " in the last " + seconds + "s"));
     }
 
     private StatusEvent event(String severity, String status, String description) {

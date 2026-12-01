@@ -42,7 +42,7 @@ class MessageHandlerTest {
     @BeforeEach
     void setUp() {
         config = new BrokerConfig(
-                "0.0.0.0", 10005, true, true, 255, /*reverseBytes=*/ true, 120,
+                "0.0.0.0", 10005, true, true, 255, /*reverseBytes=*/ true, 120, 300,
                 "mqtt.example.com", 1883, false, null, false,
                 "client", null, Secret.of(null), 1, false, "oitc-acs",
                 "localhost", 389, false, null,
@@ -59,7 +59,8 @@ class MessageHandlerTest {
         Clock clock = Clock.fixed(
                 ZonedDateTime.of(2026, 12, 1, 10, 0, 0, 0, ZoneId.of("UTC")).toInstant(),
                 ZoneId.of("UTC"));
-        watchdog = new KeepAliveWatchdog(clock, Duration.ofSeconds(120), (ip, se) -> {});
+        watchdog = new KeepAliveWatchdog(
+                clock, Duration.ofSeconds(120), Duration.ofHours(1), (ip, se) -> {});
         handler = new MessageHandler(config, decisionService, publisher, metrics, watchdog, clock);
     }
 
@@ -153,25 +154,22 @@ class MessageHandlerTest {
     // ---- connect / disconnect / keepalive ---------------------------------
 
     @Test
-    void connectEmitsInfoStatusAndRegistersWithWatchdog() throws Exception {
+    void connectDoesNotEmitStatusEvent() throws Exception {
+        // The CPR50 opens a fresh TCP connection for every keep-alive, so the
+        // broker must not flood MQTT with reader-connected events (open item O7).
         handler.onConnect(IP);
 
-        ArgumentCaptor<StatusEvent> status = ArgumentCaptor.forClass(StatusEvent.class);
-        verify(publisher).publishStatus(eq(IP), status.capture());
-        assertEquals(StatusEvent.SEVERITY_INFO, status.getValue().severity());
-        assertEquals("reader-connected", status.getValue().status());
+        verify(publisher, never()).publishStatus(any(), any());
     }
 
     @Test
-    void disconnectEmitsInfoStatus() throws Exception {
+    void disconnectDoesNotEmitStatusEvent() throws Exception {
         handler.onConnect(IP);
         Mockito.reset(publisher);
 
         handler.onDisconnect(IP);
 
-        ArgumentCaptor<StatusEvent> status = ArgumentCaptor.forClass(StatusEvent.class);
-        verify(publisher).publishStatus(eq(IP), status.capture());
-        assertEquals("reader-disconnected", status.getValue().status());
+        verify(publisher, never()).publishStatus(any(), any());
     }
 
     @Test

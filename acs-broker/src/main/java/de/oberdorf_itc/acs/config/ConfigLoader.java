@@ -54,6 +54,7 @@ public final class ConfigLoader {
                 src.intOr("FEIG_BRM_QUEUE_MAX", 255),
                 src.booleanOr("FEIG_UID_REVERSE_BYTES", true),
                 src.intOr("FEIG_KEEPALIVE_TIMEOUT_SECONDS", 120),
+                src.intOr("FEIG_KEEPALIVE_SUMMARY_INTERVAL_SECONDS", 300),
 
                 src.stringOr("MQTT_SERVER", "localhost"),
                 src.intOr("MQTT_PORT", 1883),

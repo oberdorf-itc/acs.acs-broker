@@ -16,6 +16,7 @@ public record BrokerConfig(
         int feigBrmQueueMax,
         boolean feigUidReverseBytes,
         int feigKeepaliveTimeoutSeconds,
+        int feigKeepaliveSummaryIntervalSeconds,
 
         String mqttServer,
         int mqttPort,

@@ -62,14 +62,17 @@ public final class MessageHandler implements ReaderEventSink {
 
     @Override
     public void onConnect(String readerIp) {
+        // The FEIG CPR50.10 opens a fresh TCP connection for every keep-alive,
+        // so per-connect / per-disconnect info events would flood the status
+        // topic (open item O7 in v3-design). Instead, the watchdog registers
+        // the reader silently and emits a rate-limited reader-heartbeat
+        // summary on its tick.
         watchdog.onConnect(readerIp);
-        safePublishStatus(readerIp, info("reader-connected", "reader " + readerIp + " connected"));
     }
 
     @Override
     public void onDisconnect(String readerIp) {
         watchdog.onDisconnect(readerIp);
-        safePublishStatus(readerIp, info("reader-disconnected", "reader " + readerIp + " disconnected"));
     }
 
     @Override
@@ -142,10 +145,6 @@ public final class MessageHandler implements ReaderEventSink {
         } catch (MqttException e) {
             logger.warn("Failed to publish StatusEvent for reader {}: {}", readerIp, e.getMessage());
         }
-    }
-
-    private StatusEvent info(String status, String description) {
-        return new StatusEvent(nowIso(), StatusEvent.SEVERITY_INFO, status, description);
     }
 
     private StatusEvent warn(String status, String description) {

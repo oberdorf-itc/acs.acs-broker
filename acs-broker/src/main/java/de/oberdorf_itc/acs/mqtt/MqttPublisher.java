@@ -45,6 +45,7 @@ public class MqttPublisher {
     private final Function<String, IMqttClient> clientFactory;
     private IMqttClient mqttClient;
     private String mqttBroker;
+    private StatusEvent lastWillEvent;
 
     public MqttPublisher(BrokerConfig config, BrokerMetrics metrics) {
         this(config, metrics, defaultFactory(config));
@@ -57,12 +58,34 @@ public class MqttPublisher {
         this.clientFactory = clientFactory;
     }
 
+    /**
+     * Sets the MQTT Last Will and Testament the broker registers on its next
+     * {@link #connect()} call. The will is published by the MQTT broker on the
+     * {@code {PREFIX}/general/status} topic whenever the TCP session to this
+     * client dies without a clean DISCONNECT — i.e. crashes, {@code kill -9},
+     * network loss, host hard-reset.
+     *
+     * <p>Must be called <em>before</em> {@link #connect()}. QoS and retain are
+     * taken from the broker configuration so the will is visible to late
+     * subscribers that connect after the crash.</p>
+     */
+    public void setLastWill(StatusEvent event) {
+        this.lastWillEvent = event;
+    }
+
     public void connect() throws MqttException, GeneralSecurityException, IOException {
         MqttConnectOptions connOpts = new MqttConnectOptions();
         connOpts.setCleanSession(true);
         connOpts.setAutomaticReconnect(true);
         connOpts.setConnectionTimeout(10);
         connOpts.setKeepAliveInterval(60);
+
+        if (lastWillEvent != null) {
+            String willTopic = config.mqttTopicPrefix() + "/general/status";
+            byte[] willPayload = JsonUtil.toJson(lastWillEvent).getBytes(StandardCharsets.UTF_8);
+            connOpts.setWill(willTopic, willPayload, config.mqttQos(), config.mqttRetain());
+            logger.info("MQTT last will registered on {}", willTopic);
+        }
 
         String scheme = config.mqttTls() ? "ssl://" : "tcp://";
         this.mqttBroker = scheme + config.mqttServer() + ":" + config.mqttPort();
@@ -112,6 +135,16 @@ public class MqttPublisher {
         } else {
             metrics.mqttMessagesSentAccessDenied().labelValues(readerIp).inc();
         }
+        publish(topic, JsonUtil.toJson(event));
+    }
+
+    /**
+     * Publishes a broker-wide status event to {@code {PREFIX}/general/status}.
+     * Used for lifecycle events (startup, shutdown, LDAP unreachable etc.)
+     * that are not tied to a specific reader IP.
+     */
+    public void publishBrokerStatus(StatusEvent event) throws MqttException {
+        String topic = config.mqttTopicPrefix() + "/general/status";
         publish(topic, JsonUtil.toJson(event));
     }
 

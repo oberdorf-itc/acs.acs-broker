@@ -19,6 +19,8 @@ import java.net.InetAddress;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.concurrent.CountDownLatch;
 import org.eclipse.paho.client.mqttv3.MqttException;
 import org.slf4j.Logger;
@@ -76,7 +78,16 @@ public final class AcsBroker {
         logger.info("Prometheus metrics listener started on http://{}:{}/metrics",
                 config.prometheusListenerAddr(), config.prometheusListenerPort());
 
+        String version = mf.getImplementationVersion();
         MqttPublisher mqttPublisher = new MqttPublisher(config, metrics);
+        // The will payload is fixed at connect time, so a timestamp would show
+        // the start time instead of the moment the connection was lost.
+        // Leave it empty; consumers rely on the broker's delivery time.
+        mqttPublisher.setLastWill(new StatusEvent(
+                "",
+                StatusEvent.SEVERITY_ERROR,
+                "broker-died",
+                "ACS Broker v" + version + " lost MQTT connection (last will)"));
         mqttPublisher.connect();
 
         LdapService ldap = LdapService.connect(config);
@@ -90,6 +101,7 @@ public final class AcsBroker {
         KeepAliveWatchdog watchdog = new KeepAliveWatchdog(
                 clock,
                 Duration.ofSeconds(config.feigKeepaliveTimeoutSeconds()),
+                Duration.ofSeconds(config.feigKeepaliveSummaryIntervalSeconds()),
                 (ip, event) -> publishStatusQuietly(mqttPublisher, ip, event));
 
         MessageHandler handler = new MessageHandler(
@@ -99,6 +111,10 @@ public final class AcsBroker {
                 config, watchdog, ReaderMessageServer.DEFAULT_ADAPTER_FACTORY, handler);
         readerServer.start();
 
+        publishBrokerStatusQuietly(mqttPublisher, clock,
+                StatusEvent.SEVERITY_INFO, "broker-started",
+                "ACS Broker v" + version + " started");
+
         CountDownLatch shutdown = new CountDownLatch(1);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             logger.info("Shutdown signal received — stopping broker");
@@ -107,6 +123,11 @@ public final class AcsBroker {
             } catch (RuntimeException e) {
                 logger.warn("Reader server stop failed: {}", e.getMessage());
             }
+            // Publish the stop event while the MQTT client is still up; order
+            // matters because MqttPublisher.disconnect() closes the connection.
+            publishBrokerStatusQuietly(mqttPublisher, clock,
+                    StatusEvent.SEVERITY_INFO, "broker-stopped",
+                    "ACS Broker v" + version + " stopping");
             try {
                 mqttPublisher.disconnect();
             } catch (MqttException e) {
@@ -136,6 +157,17 @@ public final class AcsBroker {
             publisher.publishStatus(readerIp, event);
         } catch (MqttException e) {
             logger.warn("Failed to publish watchdog status for {}: {}", readerIp, e.getMessage());
+        }
+    }
+
+    private static void publishBrokerStatusQuietly(MqttPublisher publisher, Clock clock,
+                                                   String severity, String status, String description) {
+        String ts = DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(ZonedDateTime.now(clock));
+        StatusEvent event = new StatusEvent(ts, severity, status, description);
+        try {
+            publisher.publishBrokerStatus(event);
+        } catch (MqttException e) {
+            logger.warn("Failed to publish broker status '{}': {}", status, e.getMessage());
         }
     }
 }
