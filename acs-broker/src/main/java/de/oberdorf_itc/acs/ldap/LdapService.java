@@ -47,7 +47,7 @@ import org.slf4j.LoggerFactory;
  *       input DN is malformed, or if the transport itself fails (D9).</li>
  * </ul>
  */
-public final class LdapService implements AutoCloseable {
+public class LdapService implements AutoCloseable {
 
     private static final Logger logger = LoggerFactory.getLogger(LdapService.class);
 
