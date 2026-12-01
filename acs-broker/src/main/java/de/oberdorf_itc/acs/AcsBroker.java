@@ -2,16 +2,48 @@ package de.oberdorf_itc.acs;
 
 import de.oberdorf_itc.acs.config.BrokerConfig;
 import de.oberdorf_itc.acs.config.ConfigLoader;
+import de.oberdorf_itc.acs.domain.AccessDecisionService;
+import de.oberdorf_itc.acs.domain.RuleEvaluator;
+import de.oberdorf_itc.acs.ldap.LdapService;
 import de.oberdorf_itc.acs.metrics.BrokerMetrics;
+import de.oberdorf_itc.acs.model.StatusEvent;
 import de.oberdorf_itc.acs.mqtt.MqttPublisher;
+import de.oberdorf_itc.acs.reader.KeepAliveWatchdog;
+import de.oberdorf_itc.acs.reader.MessageHandler;
+import de.oberdorf_itc.acs.reader.ReaderMessageServer;
 import de.oberdorf_itc.helpers.Manifest_helper;
 import io.prometheus.metrics.exporter.httpserver.HTTPServer;
 import io.prometheus.metrics.instrumentation.jvm.JvmMetrics;
 import io.prometheus.metrics.model.registry.PrometheusRegistry;
 import java.net.InetAddress;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.ZoneId;
+import java.util.concurrent.CountDownLatch;
+import org.eclipse.paho.client.mqttv3.MqttException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+/**
+ * Entry point and process-level orchestrator.
+ *
+ * <p>Startup order:</p>
+ * <ol>
+ *   <li>load configuration + manifest version;</li>
+ *   <li>register JVM + ACS Prometheus metrics, start the HTTP exporter;</li>
+ *   <li>connect to the MQTT broker;</li>
+ *   <li>connect to LDAP (pool + TLS);</li>
+ *   <li>build the {@link AccessDecisionService} with a timezone-pinned
+ *       {@link Clock};</li>
+ *   <li>assemble the reader side ({@link KeepAliveWatchdog},
+ *       {@link MessageHandler}, {@link ReaderMessageServer}) and start the
+ *       FEIG listener.</li>
+ * </ol>
+ *
+ * <p>Shutdown order (reverse of start, per v3-design §11 Step 5): reader →
+ * MQTT → LDAP → Prometheus exporter. Each step catches its own errors so one
+ * failing component cannot block the others.</p>
+ */
 public final class AcsBroker {
 
     private static final Logger logger = LoggerFactory.getLogger(AcsBroker.class);
@@ -24,11 +56,17 @@ public final class AcsBroker {
         logger.info("(C) Copyright by Michael Oberdorf IT-Consulting 2015-2027, https://www.oberdorf-itc.de/");
 
         BrokerConfig config = ConfigLoader.fromSystemEnv();
+        ZoneId tz = ZoneId.of(config.tz());
+        Clock clock = Clock.system(tz);
 
         PrometheusRegistry registry = PrometheusRegistry.defaultRegistry;
         JvmMetrics.builder().register(registry);
         BrokerMetrics metrics = new BrokerMetrics(registry);
-        metrics.setServiceInfo(mf.getImplementationVersion(), "Michael Oberdorf <info@oberdorf-itc.de>", "production", config.tz());
+        metrics.setServiceInfo(
+                mf.getImplementationVersion(),
+                "Michael Oberdorf <info@oberdorf-itc.de>",
+                "production",
+                config.tz());
 
         HTTPServer prometheusExporter = HTTPServer.builder()
                 .port(config.prometheusListenerPort())
@@ -41,17 +79,63 @@ public final class AcsBroker {
         MqttPublisher mqttPublisher = new MqttPublisher(config, metrics);
         mqttPublisher.connect();
 
+        LdapService ldap = LdapService.connect(config);
+
+        AccessDecisionService decisionService = new AccessDecisionService(
+                ldap,
+                new RuleEvaluator(clock),
+                clock,
+                config.acsNotificationDefault());
+
+        KeepAliveWatchdog watchdog = new KeepAliveWatchdog(
+                clock,
+                Duration.ofSeconds(config.feigKeepaliveTimeoutSeconds()),
+                (ip, event) -> publishStatusQuietly(mqttPublisher, ip, event));
+
+        MessageHandler handler = new MessageHandler(
+                config, decisionService, mqttPublisher, metrics, watchdog, clock);
+
+        ReaderMessageServer readerServer = new ReaderMessageServer(
+                config, watchdog, ReaderMessageServer.DEFAULT_ADAPTER_FACTORY, handler);
+        readerServer.start();
+
+        CountDownLatch shutdown = new CountDownLatch(1);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            logger.info("Shutdown signal received — stopping broker");
+            try {
+                readerServer.stop();
+            } catch (RuntimeException e) {
+                logger.warn("Reader server stop failed: {}", e.getMessage());
+            }
             try {
                 mqttPublisher.disconnect();
-            } catch (Exception e) {
-                logger.warn("Error disconnecting from MQTT broker: {}", e.getMessage());
+            } catch (MqttException e) {
+                logger.warn("MQTT disconnect failed: {}", e.getMessage());
             }
-            prometheusExporter.stop();
+            try {
+                ldap.close();
+            } catch (RuntimeException e) {
+                logger.warn("LDAP close failed: {}", e.getMessage());
+            }
+            try {
+                prometheusExporter.stop();
+            } catch (RuntimeException e) {
+                logger.warn("Prometheus exporter stop failed: {}", e.getMessage());
+            }
+            shutdown.countDown();
         }, "acs-broker-shutdown"));
 
-        // Reader notification listener wiring arrives in Step 4; block the main thread.
-        logger.info("Broker is up. Waiting for reader integration (Step 4).");
-        Thread.currentThread().join();
+        logger.info("Broker is up. Waiting on reader notifications at {}:{}.",
+                config.feigListenerAddr(), config.feigListenerPort());
+        shutdown.await();
+        logger.info("Shutdown complete.");
+    }
+
+    private static void publishStatusQuietly(MqttPublisher publisher, String readerIp, StatusEvent event) {
+        try {
+            publisher.publishStatus(readerIp, event);
+        } catch (MqttException e) {
+            logger.warn("Failed to publish watchdog status for {}: {}", readerIp, e.getMessage());
+        }
     }
 }
