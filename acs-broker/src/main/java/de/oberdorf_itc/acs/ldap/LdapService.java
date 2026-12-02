@@ -17,6 +17,7 @@ import de.oberdorf_itc.acs.config.BrokerConfig;
 import de.oberdorf_itc.acs.config.Secret;
 import de.oberdorf_itc.acs.ldap.model.EntryPoint;
 import de.oberdorf_itc.acs.ldap.model.Owner;
+import de.oberdorf_itc.acs.ldap.model.ReaderEndpoint;
 import de.oberdorf_itc.acs.ldap.model.Role;
 import de.oberdorf_itc.acs.ldap.model.Rule;
 import de.oberdorf_itc.acs.ldap.model.Transponder;
@@ -55,6 +56,12 @@ public class LdapService implements AutoCloseable {
     private static final Logger logger = LoggerFactory.getLogger(LdapService.class);
 
     private static final String[] ENTRY_POINT_ATTRS = {"cn", "l", "oitcACSEntryPointRules"};
+    private static final String[] READER_ENDPOINT_ATTRS = {
+            "cn",
+            "ipHostNumber",
+            "oitcACSReaderHostModeTCPPort",
+            "oitcACSReaderCommunicationEncrypted"
+    };
     private static final String[] TRANSPONDER_ATTRS = {
             "oitcTransponderID",
             "oitcACSTransponderIsActive",
@@ -134,6 +141,46 @@ public class LdapService implements AutoCloseable {
                         e.getAttributeValue("cn"),
                         e.getAttributeValue("l"),
                         asList(e.getAttributeValues("oitcACSEntryPointRules"))));
+    }
+
+    /**
+     * Lists the entry points assigned to this broker ({@code oitcACSBrokerID})
+     * that carry a reader address. Used for the host-mode initialization at
+     * startup (v3-design D13).
+     *
+     * @return all matching entries, possibly empty; an absent base DN counts
+     *         as no entries
+     */
+    public List<ReaderEndpoint> findReaderEndpointsForBroker(String brokerId) {
+        Filter f = Filter.createANDFilter(
+                Filter.createEqualityFilter("objectClass", "ipHost"),
+                Filter.createEqualityFilter("objectClass", "oitcACSEntryPointExtension"),
+                Filter.createPresenceFilter("ipHostNumber"),
+                Filter.createEqualityFilter("oitcACSBrokerID", brokerId));
+        String baseDn = config.ldapBaseDnEntryPoints();
+        long started = System.nanoTime();
+        try {
+            SearchRequest req = new SearchRequest(baseDn, SearchScope.SUB, f, READER_ENDPOINT_ATTRS);
+            req.setTimeLimitSeconds(config.ldapResponseTimeoutSeconds());
+            SearchResult result = pool.search(req);
+            logger.debug("LDAP search base={} scope=SUB filter={} -> {} entries ({} ms)",
+                    baseDn, f, result.getEntryCount(), (System.nanoTime() - started) / 1_000_000);
+            return result.getSearchEntries().stream()
+                    .map(e -> new ReaderEndpoint(
+                            e.getDN(),
+                            e.getAttributeValue("cn"),
+                            asList(e.getAttributeValues("ipHostNumber")),
+                            e.getAttributeValueAsInteger("oitcACSReaderHostModeTCPPort"),
+                            parseNullableBool(e.getAttributeValue("oitcACSReaderCommunicationEncrypted"))))
+                    .toList();
+        } catch (LDAPSearchException e) {
+            if (e.getResultCode().intValue() == 32) {
+                logger.debug("LDAP search base={} filter={}: base DN does not exist (noSuchObject) -> no entries",
+                        baseDn, f);
+                return List.of();
+            }
+            throw new LdapException("LDAP search failed: " + e.getDiagnosticMessage(), e);
+        }
     }
 
     public Optional<Transponder> findTransponderByUid(String transponderId) {

@@ -24,7 +24,7 @@ Out of scope (handled by other v3 services, consuming the broker's MQTT events):
 | Reader LED/buzzer (`SetOutput`) | FEIG Reader Notify Service |
 | Door relay (`OpenDoor`) | Relay Control Service |
 | Mail notification (`Sendmail`) | SMTP Bridge Service |
-| Host-mode commands, CPU/system reset (port 10001) | FEIG Reader Communication API |
+| Host-mode commands, CPU/system reset (port 10001) | FEIG Reader Communication API — except the startup initialization of D13 |
 
 ---
 
@@ -42,8 +42,9 @@ Out of scope (handled by other v3 services, consuming the broker's MQTT events):
 | D8 | `notification` flag: on grant from `oitcACSSendMailNotification` of the granting role; otherwise (role entry/attribute missing, or denied) `ACS_NOTIFICATION_DEFAULT`. |
 | D9 | Fail closed: any LDAP error, parse error or ambiguity → denied. |
 | D10 | LDAP filter templates from env (`LDAP_FILTER_*`) are removed. Filters are built in code with escaping (no injection). |
-| D11 | Keep-alive watchdog only reports (MQTT status `error`); the broker does not reset readers anymore. |
+| D11 | Keep-alive watchdog only reports (MQTT status `error`); the broker does not reset readers at runtime. The startup initialization (D13) is the only exception. |
 | D12 | Production LDIF/backup data must never be committed. Tests use synthetic fixtures only. |
+| D13 | **Provisional, pending hardware test (O10).** At startup, before the notification listener, the broker initializes the readers assigned to it like the legacy server: host-mode connect, [0x66] read reader info, [0x63] CPU reset, disconnect. Assignment via the entry point attribute `oitcACSBrokerID` = `ACS_BROKER_ID`. Only readers with `oitcACSReaderCommunicationEncrypted: FALSE` are contacted (SDK 7.3.0 cannot do the reader encryption). All other host-mode communication stays with the FEIG Reader Communication API. Failures never stop the broker. |
 
 ---
 
@@ -148,6 +149,7 @@ Production DIT notes:
 | Object | Object classes | Lookup | Attributes used |
 |---|---|---|---|
 | Entry point | `ipHost`, `oitcACSEntryPointExtension` (+ `device`) | `ipHostNumber = <reader IP>` | `cn`, `l` (location), `oitcACSEntryPointRules` (multi, format `<role>:<rule>`) |
+| Entry point (D13 startup init) | as above | `ipHostNumber=*` and `oitcACSBrokerID = <ACS_BROKER_ID>` (index `pres,eq`) | `cn`, `ipHostNumber` (exactly one IPv4), `oitcACSReaderHostModeTCPPort` (default `10001`), `oitcACSReaderCommunicationEncrypted` (must be `FALSE`) |
 | Transponder | `oitcTransponder`, `oitcACSTransponderExtension` | `oitcTransponderID = <UID>` | `oitcACSTransponderIsActive`, `oitcACSTransponderOwnerDN`, `oitcACSTransponderRandomSecret` |
 | User | `inetOrgPerson`, `oitcACSUserExtension` | base search on owner DN | `uid` (multi!), `cn`, `displayName` (optional, unused in production), `oitcBirthday`, `oitcACSRoleName` (multi) |
 | Role | `organizationalRole`, `oitcACSRoleExtension` | `cn = <role>` | `oitcACSSendMailNotification` |
@@ -273,6 +275,9 @@ JSON:
 | `LDAP_USERDN`, `LDAP_PASSWORD[_FILE]` | – | required |
 | `LDAP_BASEDN_ENTRY_POINTS`, `LDAP_BASEDN_TRANSPONDERS`, `LDAP_BASEDN_USERS`, `LDAP_BASEDN_ACCESS_ROLES`, `LDAP_BASEDN_ACCESS_RULES` | – | required; typo `…TRANPONDERS` fixed |
 | `ACS_NOTIFICATION_DEFAULT` | `true` | D8 (legacy `SMTP_SEND_MAIL_BY_DEFAULT`) |
+| `ACS_BROKER_ID` | – (off) | D13; matched against `oitcACSBrokerID`; format `^[A-Za-z0-9._-]{1,64}$` |
+| `FEIG_READER_RESET_ON_STARTUP` | `true` | D13; `false` = only [0x66] read reader info |
+| `FEIG_READER_HOST_TIMEOUT_SECONDS` | `5` | D13; TCP connect + receive timeout per host-mode command |
 | `PROMETHEUS_LISTENER_ADDR` / `_PORT` | `0.0.0.0` / `8080` | |
 | `TZ` | `UTC` | used for rule evaluation and timestamps; production `Europe/Berlin` |
 | `LOG_LEVEL` | `info` | `log4j2.xml`: `${env:LOG_LEVEL:-info}` (root logger) |
@@ -366,6 +371,8 @@ Rolling back: at any step before 4, the broker still runs against the unchanged 
 | O6 | Reader configuration for v3: CFG0 crypto off, CFG11 TR-DATA (SNR + DB), DESFire file settings, CFG49 destination host/port `10005`, CFG41 keep-alive interval | Document the reader config (ISOStart XML) in the documentation repo |
 | O7 | Publish every keep-alive as status or only state changes? | Decide; avoid topic flooding |
 | O8 | Distribution of FEIG native libs/JARs in the container image (license) | Clarify with FEIG; private registry |
+| O9 | Reader source IP vs. `ipHostNumber`: the test reader's notifications arrive from `192.168.57.10`, its entry point has `ipHostNumber: 10.49.71.10`. Host-mode init uses the LDAP address, the access decision looks up the source IP. | Clarify NAT/routing; both must resolve to the same entry point |
+| O10 | The CPR50 sends `[0x22]` in the standard protocol, which SDK 7.3.0 rejects ("INVALID PROTOCOL"); keep-alives come in the advanced protocol. Advanced host-mode connect and CPU reset via ISOStart+ did not change this. D13 restores the legacy start sequence as a further test. | Hardware test with D13; FEIG support case open. If D13 does not help: own notification parser for the standard protocol |
 
 ---
 

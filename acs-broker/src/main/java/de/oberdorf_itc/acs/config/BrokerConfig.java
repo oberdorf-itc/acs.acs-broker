@@ -19,6 +19,7 @@ public record BrokerConfig(
         int feigKeepaliveSummaryIntervalSeconds,
         FeigSdkTrace feigSdkTrace,
         boolean feigProtocolLog,
+        ReaderInitConfig readerInit,
 
         String mqttServer,
         int mqttPort,

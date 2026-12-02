@@ -159,3 +159,46 @@ uid: noroles
 cn: No Roles
 sn: Roles
 oitcBirthday: 19950505
+
+# Reader host-mode endpoints (oitcACSBrokerID, v3-design D13)
+
+dn: cn=reader-assigned,ou=entrypoints,ou=acs,dc=example,dc=com
+objectClass: top
+objectClass: ipHost
+objectClass: device
+objectClass: oitcACSEntryPointExtension
+cn: reader-assigned
+ipHostNumber: 10.1.2.10
+oitcACSReaderHostModeTCPPort: 10011
+oitcACSReaderCommunicationEncrypted: FALSE
+oitcACSBrokerID: broker-a
+
+dn: cn=reader-default-port,ou=entrypoints,ou=acs,dc=example,dc=com
+objectClass: top
+objectClass: ipHost
+objectClass: device
+objectClass: oitcACSEntryPointExtension
+cn: reader-default-port
+ipHostNumber: 10.1.2.11
+oitcACSBrokerID: broker-a
+
+dn: cn=reader-encrypted,ou=entrypoints,ou=acs,dc=example,dc=com
+objectClass: top
+objectClass: ipHost
+objectClass: device
+objectClass: oitcACSEntryPointExtension
+cn: reader-encrypted
+ipHostNumber: 10.1.2.12
+oitcACSReaderHostModeTCPPort: 10001
+oitcACSReaderCommunicationEncrypted: TRUE
+oitcACSBrokerID: broker-a
+
+dn: cn=reader-other-broker,ou=entrypoints,ou=acs,dc=example,dc=com
+objectClass: top
+objectClass: ipHost
+objectClass: device
+objectClass: oitcACSEntryPointExtension
+cn: reader-other-broker
+ipHostNumber: 10.1.2.13
+oitcACSReaderCommunicationEncrypted: FALSE
+oitcACSBrokerID: broker-b

@@ -193,6 +193,7 @@ Prometheus counters exposed at `/metrics`:
 | `acs_access_granted`                  | `entrypoint_ip` |
 | `acs_access_denied`                   | `entrypoint_ip` |
 | `reader_notification_events`          | `entrypoint_ip` |
+| `reader_host_init`                    | `entrypoint_ip, result` (`ok`, `failed`, `skipped`) |
 | `service_info`                        | `version, author, status, timezone` |
 
 ## Configuration reference
@@ -228,6 +229,16 @@ Column meanings:
 | `FEIG_SDK_TRACE` | no | – (off) | Enables the FEIG SDK's internal trace (`TraceLogManager`). Comma-separated list of `feisp-communication` (raw protocol frames), `feisp-manager` (connection/listener handling), `feisp-error`, `fedm-trace` (SDK calls), `fedm-error`; `all` enables everything. Written by the native library directly to stdout, not through log4j. Debugging only — affects performance. |
 | `FEIG_SDK_TRACE_PATH` | no | – (stdout) | Write the SDK trace to this path instead of stdout (`TraceLogParameter.setLogToFile`). |
 | `FEIG_PROTOCOL_LOG` | no | `false` | Enables the SDK protocol log (`ReaderModule.log()`, all frames exchanged with the reader). Entries are forwarded to the logger `de.oberdorf_itc.acs.reader.FeigProtocol` at INFO. Debugging only. |
+
+### Reader host-mode initialization (startup)
+
+Before the notification listener starts, the broker connects to every reader whose entry point carries `oitcACSBrokerID = ACS_BROKER_ID`, reads the reader info ([0x66]) and sends a CPU reset ([0x63]), like the legacy server (design D13). Only entry points with exactly one IPv4 `ipHostNumber` and `oitcACSReaderCommunicationEncrypted: FALSE` are contacted; the port comes from `oitcACSReaderHostModeTCPPort` (default `10001`). Failures are logged, counted in `reader_host_init` and published as `warning` StatusEvent; they never stop the broker.
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `ACS_BROKER_ID` | no | – (off) | ID of this broker, matched against `oitcACSBrokerID` of the entry points. Not set = no host-mode initialization. Format `^[A-Za-z0-9._-]{1,64}$`. |
+| `FEIG_READER_RESET_ON_STARTUP` | no | `true` | Send the [0x63] CPU reset. `false` only reads the reader info. |
+| `FEIG_READER_HOST_TIMEOUT_SECONDS` | no | `5` | TCP connect and receive timeout per host-mode command. |
 
 ### MQTT publisher
 

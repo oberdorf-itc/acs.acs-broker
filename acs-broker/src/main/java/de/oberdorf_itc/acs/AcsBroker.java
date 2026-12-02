@@ -8,8 +8,10 @@ import de.oberdorf_itc.acs.ldap.LdapService;
 import de.oberdorf_itc.acs.metrics.BrokerMetrics;
 import de.oberdorf_itc.acs.model.StatusEvent;
 import de.oberdorf_itc.acs.mqtt.MqttPublisher;
+import de.oberdorf_itc.acs.reader.FeigSdkReaderHostClient;
 import de.oberdorf_itc.acs.reader.KeepAliveWatchdog;
 import de.oberdorf_itc.acs.reader.MessageHandler;
+import de.oberdorf_itc.acs.reader.ReaderInitializer;
 import de.oberdorf_itc.acs.reader.ReaderMessageServer;
 import de.oberdorf_itc.helpers.Manifest_helper;
 import io.prometheus.metrics.exporter.httpserver.HTTPServer;
@@ -37,6 +39,9 @@ import org.slf4j.LoggerFactory;
  *   <li>connect to LDAP (pool + TLS);</li>
  *   <li>build the {@link AccessDecisionService} with a timezone-pinned
  *       {@link Clock};</li>
+ *   <li>host-mode initialization of the readers assigned to this broker
+ *       ({@link ReaderInitializer}, v3-design D13): reader info + CPU reset
+ *       before the listener accepts notifications;</li>
  *   <li>assemble the reader side ({@link KeepAliveWatchdog},
  *       {@link MessageHandler}, {@link ReaderMessageServer}) and start the
  *       FEIG listener.</li>
@@ -98,6 +103,16 @@ public final class AcsBroker {
                 clock,
                 config.acsNotificationDefault());
 
+        // Like the legacy server: reset the readers before the listener starts,
+        // so data cached in the reader while the broker was down is dropped.
+        new ReaderInitializer(
+                config.readerInit(),
+                ldap::findReaderEndpointsForBroker,
+                new FeigSdkReaderHostClient(config.feigSdkTrace()),
+                metrics,
+                (ip, event) -> publishStatusQuietly(mqttPublisher, ip, event),
+                clock).run();
+
         KeepAliveWatchdog watchdog = new KeepAliveWatchdog(
                 clock,
                 Duration.ofSeconds(config.feigKeepaliveTimeoutSeconds()),
@@ -156,7 +171,7 @@ public final class AcsBroker {
         try {
             publisher.publishStatus(readerIp, event);
         } catch (MqttException e) {
-            logger.warn("Failed to publish watchdog status for {}: {}", readerIp, e.getMessage());
+            logger.warn("Failed to publish status for {}: {}", readerIp, e.getMessage());
         }
     }
 

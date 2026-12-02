@@ -100,4 +100,5 @@ AcsBroker (main)
 | `PROMETHEUS_LISTENER_ADDR` / `PROMETHEUS_LISTENER_PORT` | `0.0.0.0` / `8080` | Metrics endpoint |
 | `TZ` | `UTC` | Timezone label in `service_info` metric |
 | `LOG_LEVEL` / `LOG_LEVEL_ACS` | `info` / `LOG_LEVEL` | Root log level / level for `de.oberdorf_itc.acs.*` only |
+| `ACS_BROKER_ID` / `FEIG_READER_RESET_ON_STARTUP` / `FEIG_READER_HOST_TIMEOUT_SECONDS` | off / `true` / `5` | Startup host-mode init (reader info + CPU reset) of entry points with matching `oitcACSBrokerID` (design D13) |
 | `FEIG_SDK_TRACE` / `FEIG_SDK_TRACE_PATH` / `FEIG_PROTOCOL_LOG` | off / stdout / `false` | FEIG SDK internal trace and protocol log (debugging only) |

@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 
 import de.oberdorf_itc.acs.config.BrokerConfig;
 import de.oberdorf_itc.acs.config.FeigSdkTrace;
+import de.oberdorf_itc.acs.config.ReaderInitConfig;
 import de.oberdorf_itc.acs.config.Secret;
 import de.oberdorf_itc.acs.domain.AccessDecision;
 import de.oberdorf_itc.acs.domain.AccessDecisionService;
@@ -44,7 +45,7 @@ class MessageHandlerTest {
     void setUp() {
         config = new BrokerConfig(
                 "0.0.0.0", 10005, true, true, 255, /*reverseBytes=*/ true, 120, 300,
-                FeigSdkTrace.OFF, false,
+                FeigSdkTrace.OFF, false, ReaderInitConfig.DISABLED,
                 "mqtt.example.com", 1883, false, null, false,
                 "client", null, Secret.of(null), 1, false, "oitc-acs",
                 "localhost", 389, false, null,

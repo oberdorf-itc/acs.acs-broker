@@ -53,6 +53,41 @@ class ConfigLoaderTest {
         assertEquals(10, cfg.ldapResponseTimeoutSeconds());
         assertEquals(FeigSdkTrace.OFF, cfg.feigSdkTrace());
         assertFalse(cfg.feigProtocolLog());
+        assertEquals(ReaderInitConfig.DISABLED, cfg.readerInit());
+        assertFalse(cfg.readerInit().enabled());
+    }
+
+    @Test
+    void readerInitIsParsed() {
+        Map<String, String> env = minimal();
+        env.put("ACS_BROKER_ID", "81a9b77f-9841-4758-bd61-6c757960235e");
+        env.put("FEIG_READER_RESET_ON_STARTUP", "false");
+        env.put("FEIG_READER_HOST_TIMEOUT_SECONDS", "8");
+
+        BrokerConfig cfg = ConfigLoader.load(env);
+
+        assertEquals(new ReaderInitConfig("81a9b77f-9841-4758-bd61-6c757960235e", false, 8), cfg.readerInit());
+        assertTrue(cfg.readerInit().enabled());
+    }
+
+    @Test
+    void readerInitDefaultsWithBrokerId() {
+        Map<String, String> env = minimal();
+        env.put("ACS_BROKER_ID", "broker-1");
+        env.put("FEIG_READER_HOST_TIMEOUT_SECONDS", "0");
+
+        BrokerConfig cfg = ConfigLoader.load(env);
+
+        assertTrue(cfg.readerInit().cpuReset());
+        assertEquals(ReaderInitConfig.DEFAULT_TIMEOUT_SECONDS, cfg.readerInit().timeoutSeconds());
+    }
+
+    @Test
+    void invalidBrokerIdRaises() {
+        Map<String, String> env = minimal();
+        env.put("ACS_BROKER_ID", "broker)(objectClass=*");
+
+        assertThrows(ConfigLoader.ConfigException.class, () -> ConfigLoader.load(env));
     }
 
     @Test

@@ -18,6 +18,7 @@ public final class BrokerMetrics {
     private final Counter acsAccessGranted;
     private final Counter acsAccessDenied;
     private final Counter readerNotificationEvents;
+    private final Counter readerHostInit;
 
     public BrokerMetrics(PrometheusRegistry registry) {
         this.serviceInfo = Info.builder()
@@ -54,6 +55,11 @@ public final class BrokerMetrics {
                 .help("Count all reader notification events")
                 .labelNames("entrypoint_ip")
                 .register(registry);
+        this.readerHostInit = Counter.builder()
+                .name("reader_host_init")
+                .help("Reader host-mode initializations at startup by result (ok, failed, skipped)")
+                .labelNames("entrypoint_ip", "result")
+                .register(registry);
     }
 
     public void setServiceInfo(String version, String author, String status, String timezone) {
@@ -82,5 +88,9 @@ public final class BrokerMetrics {
 
     public Counter readerNotificationEvents() {
         return readerNotificationEvents;
+    }
+
+    public Counter readerHostInit() {
+        return readerHostInit;
     }
 }

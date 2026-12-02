@@ -12,13 +12,18 @@ import com.unboundid.ldap.sdk.LDAPConnection;
 import com.unboundid.ldap.sdk.LDAPConnectionPool;
 import de.oberdorf_itc.acs.config.BrokerConfig;
 import de.oberdorf_itc.acs.config.FeigSdkTrace;
+import de.oberdorf_itc.acs.config.ReaderInitConfig;
 import de.oberdorf_itc.acs.config.Secret;
 import de.oberdorf_itc.acs.ldap.model.EntryPoint;
 import de.oberdorf_itc.acs.ldap.model.Owner;
 import de.oberdorf_itc.acs.ldap.model.Role;
 import de.oberdorf_itc.acs.ldap.model.Rule;
 import de.oberdorf_itc.acs.ldap.model.Transponder;
+import de.oberdorf_itc.acs.ldap.model.ReaderEndpoint;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -36,7 +41,7 @@ class LdapServiceIT {
 
         BrokerConfig cfg = new BrokerConfig(
                 "0.0.0.0", 10005, true, true, 255, true, 120, 300,
-                FeigSdkTrace.OFF, false,
+                FeigSdkTrace.OFF, false, ReaderInitConfig.DISABLED,
                 "mqtt.example.com", 1883, false, null, false,
                 "client", null, Secret.of(null), 1, false, "oitc-acs",
                 "127.0.0.1", server.getListenPort(), false, null,
@@ -62,6 +67,41 @@ class LdapServiceIT {
     void stopServer() {
         if (service != null) service.close();
         if (server != null) server.shutDown(true);
+    }
+
+    @Test
+    void findReaderEndpointsForBroker_returnsOnlyAssignedEntries() {
+        List<ReaderEndpoint> eps = service.findReaderEndpointsForBroker("broker-a");
+
+        assertEquals(List.of("reader-assigned", "reader-default-port", "reader-encrypted"),
+                eps.stream().map(ReaderEndpoint::cn).sorted().toList());
+    }
+
+    @Test
+    void findReaderEndpointsForBroker_mapsAttributes() {
+        Map<String, ReaderEndpoint> byCn = service.findReaderEndpointsForBroker("broker-a").stream()
+                .collect(Collectors.toMap(ReaderEndpoint::cn, e -> e));
+
+        ReaderEndpoint assigned = byCn.get("reader-assigned");
+        assertEquals(List.of("10.1.2.10"), assigned.ipHostNumbers());
+        assertEquals(10011, assigned.hostModePort());
+        assertEquals(Boolean.FALSE, assigned.communicationEncrypted());
+
+        ReaderEndpoint defaults = byCn.get("reader-default-port");
+        assertNull(defaults.hostModePort());
+        assertNull(defaults.communicationEncrypted());
+
+        assertEquals(Boolean.TRUE, byCn.get("reader-encrypted").communicationEncrypted());
+    }
+
+    @Test
+    void findReaderEndpointsForBroker_matchesCaseInsensitive() {
+        assertEquals(3, service.findReaderEndpointsForBroker("BROKER-A").size());
+    }
+
+    @Test
+    void findReaderEndpointsForBroker_unknownBrokerIsEmpty() {
+        assertTrue(service.findReaderEndpointsForBroker("broker-unknown").isEmpty());
     }
 
     @Test

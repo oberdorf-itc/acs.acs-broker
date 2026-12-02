@@ -46,6 +46,21 @@ public final class ConfigLoader {
             throw new ConfigException("Missing required environment variables: " + String.join(", ", missing));
         }
 
+        String brokerId = src.stringOr("ACS_BROKER_ID", null);
+        if (brokerId != null && !ReaderInitConfig.BROKER_ID.matcher(brokerId).matches()) {
+            throw new ConfigException("ACS_BROKER_ID is invalid: must match " + ReaderInitConfig.BROKER_ID.pattern());
+        }
+        int hostTimeout = src.intOr("FEIG_READER_HOST_TIMEOUT_SECONDS", ReaderInitConfig.DEFAULT_TIMEOUT_SECONDS);
+        if (hostTimeout <= 0) {
+            logger.warn("FEIG_READER_HOST_TIMEOUT_SECONDS must be > 0 ({}), using default {}",
+                    hostTimeout, ReaderInitConfig.DEFAULT_TIMEOUT_SECONDS);
+            hostTimeout = ReaderInitConfig.DEFAULT_TIMEOUT_SECONDS;
+        }
+        ReaderInitConfig readerInit = new ReaderInitConfig(
+                brokerId,
+                src.booleanOr("FEIG_READER_RESET_ON_STARTUP", true),
+                hostTimeout);
+
         return new BrokerConfig(
                 src.stringOr("FEIG_LISTENER_ADDR", "0.0.0.0"),
                 src.intOr("FEIG_LISTENER_PORT", 10005),
@@ -60,6 +75,7 @@ public final class ConfigLoader {
                         src.stringOr("FEIG_SDK_TRACE_PATH", null),
                         token -> logger.warn("FEIG_SDK_TRACE: ignoring unknown option '{}'", token)),
                 src.booleanOr("FEIG_PROTOCOL_LOG", false),
+                readerInit,
 
                 src.stringOr("MQTT_SERVER", "localhost"),
                 src.intOr("MQTT_PORT", 1883),
